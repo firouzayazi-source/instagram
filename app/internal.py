@@ -4,6 +4,7 @@
 nginx (یعنی از اینترنت) رسیده باشد رد می‌شود. کلید هیچ‌وقت در لاگ یا پاسخ نمی‌آید.
 """
 import hmac
+import re
 import time
 import os
 import secrets
@@ -166,6 +167,27 @@ async def vision(request: Request, x_internal_key: str | None = Header(None), x_
     except Exception as e:  # noqa: BLE001
         return {"text": "", "provider": vis.available(), "error": str(e)[:200]}
     return {"text": text or "", "provider": vis.available()}
+
+
+class YoutubeIn(BaseModel):
+    media_id: str
+    action: str            # ok | no
+
+
+@router.post("/youtube")
+async def youtube_action(body: YoutubeIn, request: Request, x_internal_key: str | None = Header(None)):
+    """دکمه‌ی کارت تأیید مالک در تلگرام: بارگذاری ریلز در یوتیوب یا رد آن."""
+    _check(request, x_internal_key)
+    from . import youtube
+    mid = re.sub(r"[^0-9A-Za-z_]", "", body.media_id)[:40]
+    if not mid:
+        raise HTTPException(422)
+    if body.action == "no":
+        with db.connect() as c:
+            youtube.skip(c, mid)
+        return {"ok": True, "status": "skipped"}
+    youtube.spawn(request.app.state.ig, mid)
+    return {"ok": True, "status": "uploading"}
 
 
 class TouchIn(BaseModel):

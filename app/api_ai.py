@@ -427,3 +427,62 @@ def learned_from_log(log_id: int):
         if not learning.learn(c, log_id):
             raise HTTPException(422, "قبلاً یاد گرفته شده یا دانش مشترک در دسترس نیست")
     return {"ok": True}
+
+
+# ---------- یوتیوب (۸ آذر ۱۴۰۵): ریلز ← شورتس ----------
+
+class YoutubeSettingsIn(BaseModel):
+    enabled: bool | None = None
+    mode: str | None = None
+    privacy: str | None = None
+    category: str | None = None
+    tags: list[str] | None = None
+    footer: str | None = None
+
+
+@router.get("/youtube")
+async def youtube_state(check: bool = False):
+    from . import youtube
+    with db.connect() as c:
+        out = {"settings": youtube.settings(c), "posts": youtube.recent(c)}
+    if check:
+        out["channel"] = await youtube.channel()
+    return out
+
+
+@router.put("/youtube")
+def youtube_save(body: YoutubeSettingsIn):
+    from . import youtube
+    with db.connect() as c:
+        return youtube.save_settings(c, {k: v for k, v in body.model_dump().items() if v is not None})
+
+
+@router.get("/youtube/videos")
+async def youtube_videos(request: Request):
+    """ریلزهای اخیر اینستاگرام با وضعیت یوتیوب هر کدام (برای فرستادن دستی، حتی قدیمی‌ها)."""
+    from . import youtube
+    items = await request.app.state.ig.media(limit=24)
+    with db.connect() as c:
+        youtube.ensure(c)
+        st = {r["media_id"]: r for r in youtube.recent(c, 200)}
+    return [{"id": m["id"], "title": youtube.title_of(m.get("caption") or ""), "permalink": m.get("permalink"),
+             "thumb": m.get("thumbnail_url") or "", "timestamp": m.get("timestamp"),
+             "status": (st.get(m["id"]) or {}).get("status", ""), "video_id": (st.get(m["id"]) or {}).get("video_id")}
+            for m in items if youtube.is_video(m)]
+
+
+@router.post("/youtube/{media_id}/upload")
+def youtube_upload(media_id: str, request: Request):
+    from . import youtube
+    import re as _re
+    mid = _re.sub(r"[^0-9A-Za-z_]", "", media_id)[:40]
+    youtube.spawn(request.app.state.ig, mid)
+    return {"ok": True, "status": "uploading"}
+
+
+@router.post("/youtube/{media_id}/skip")
+def youtube_skip(media_id: str):
+    from . import youtube
+    with db.connect() as c:
+        youtube.skip(c, media_id)
+    return {"ok": True}

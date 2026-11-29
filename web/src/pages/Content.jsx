@@ -4,8 +4,9 @@ import Schedule from './Schedule.jsx'
 import Ideas from './Ideas.jsx'
 import Insights from './Insights.jsx'
 import { Media } from './Channels.jsx'
+import Youtube from './Youtube.jsx'
 
-const TABS = [['schedule', 'انتشار', 'cal'], ['ideas', 'ایده‌ی محتوا', 'sparkle'], ['insights', 'تحلیل', 'chart'], ['posts', 'پست‌ها', 'grid']]
+const TABS = [['schedule', 'انتشار', 'cal'], ['ideas', 'ایده‌ی محتوا', 'sparkle'], ['insights', 'تحلیل', 'chart'], ['posts', 'پست‌ها', 'grid'], ['youtube', 'یوتیوب', 'story']]
 
 // محتوا: هر چه به پست، ریلز و استوری مربوط است، یک‌جا
 export default function Content({ sub }) {
@@ -13,7 +14,7 @@ export default function Content({ sub }) {
   return (
     <>
       <header className="topbar">
-        <div className="title"><h1>محتوا</h1><span className="sub">انتشار، ایده، تحلیل و پست‌ها</span></div>
+        <div className="title"><h1>محتوا</h1><span className="sub">انتشار، ایده، تحلیل، پست‌ها و یوتیوب</span></div>
         <a href="#/more" className="iconbtn" aria-label="بیشتر"><Icon n="gear" /></a>
       </header>
       <div className="chips" style={{ marginTop: 4 }}>
@@ -27,6 +28,7 @@ export default function Content({ sub }) {
       {cur === 'ideas' && <Ideas />}
       {cur === 'insights' && <Insights />}
       {cur === 'posts' && <Media />}
+      {cur === 'youtube' && <Youtube />}
     </>
   )
 }

@@ -228,6 +228,8 @@ async def monitor_loop(ig, stop: asyncio.Event, interval: float = 300, grace: fl
                 from . import review     # بازبینی شبانه‌ی مغز مرکزی (ساعت ۳)
                 if review.due(c):
                     await review.run(c)
+                from . import youtube    # ریلز تازه ← یوتیوب (پیش‌فرض خاموش؛ «بپرس» یعنی کارت تأیید مالک)
+                await youtube.tick(c, ig)
         except Exception as e:  # noqa: BLE001
             print("monitor failed:", e)
         try:

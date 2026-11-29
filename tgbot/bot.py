@@ -3785,6 +3785,7 @@ async def cmd_admin(update:Update,ctx:ContextTypes.DEFAULT_TYPE):
 async def user_cb(query,ctx):
     data=query.data
     if data.startswith("cat_"): return await cat_cb(query,ctx)
+    if data.startswith(("yt_ok_","yt_no_")): return await youtube_cb(query)
     if data.startswith("fb_"): return await feedback_cb(query,ctx)
 
     if data=="wh_today":
@@ -3946,7 +3947,7 @@ async def user_cb(query,ctx):
 #  MAIN CALLBACK DISPATCHER
 # ════════════════════════════════════════════════
 # پیشوندهایی که هم ادمین هم کاربر دسترسی دارد
-_USER_CB_PREFIXES = ("wh_today","wh_weekly","wh_back_today","sub_","ai_","dym_","adv_","wl_add","mem_","cat_","fb_","pd_off")
+_USER_CB_PREFIXES = ("wh_today","wh_weekly","wh_back_today","sub_","ai_","dym_","adv_","wl_add","mem_","cat_","fb_","pd_off","yt_ok_","yt_no_")
 
 async def callbacks(update:Update,ctx:ContextTypes.DEFAULT_TYPE):
     global _bc_job,_bc_cancel
@@ -6427,11 +6428,12 @@ async def process_ig_notify(bot):
     except FileNotFoundError: return 0
     for f in files:
         p=os.path.join(IG_NOTIFY_DIR,f)
-        photo=""; topic=""
+        photo=""; topic=""; kb=None; to_owner=False
         try:
             with open(p,encoding="utf-8") as fh: d=json.load(fh)
             text=str(d.get("text") or "")[:3500]
             topic="orders" if d.get("topic")=="orders" else ""
+            kb=_notify_kb(d.get("buttons")); to_owner=d.get("to")=="owner"
             photo=str(d.get("photo") or "")
             if not photo.startswith("https://"): photo=""
         except Exception as e:
@@ -6440,6 +6442,10 @@ async def process_ig_notify(bot):
         except OSError as e:
             logger.error(f"ig notify {f}: پاک نشد، فرستاده نمی‌شود: {e}"); continue
         if not text: continue
+        if to_owner:          # تأییدهای مالک (مثلاً بارگذاری یوتیوب): چت خصوصی مالک، نه گروه
+            try: await bot.send_message(OWNER_ID,text,reply_markup=kb,disable_web_page_preview=True)
+            except Exception as e: logger.warning(f"ig notify owner: {e}")
+            continue
         sent=False
         gid=support_group()
         # سفارش‌های همه‌ی کانال‌ها در تاپیک «🛒 سفارش‌ها»؛ بقیه‌ی خبرهای اینستاگرام در «📸 اینستاگرام»
@@ -6466,6 +6472,39 @@ async def process_ig_notify(bot):
                     if photo: await bot.send_photo(aid,photo,caption="🧾 رسید پرداخت")
                 except Exception as e: logger.debug(f"ig notify admin {aid}: {e}")
     return len(files)
+
+NOTIFY_CB_OK = ("yt_ok_","yt_no_")      # فقط این دکمه‌ها از هسته پذیرفته می‌شوند
+
+def _notify_kb(buttons):
+    rows=[]
+    for row in buttons or []:
+        r=[InlineKeyboardButton(str(b.get("text"))[:40],callback_data=str(b.get("data"))[:60])
+           for b in (row if isinstance(row,list) else []) if isinstance(b,dict)
+           and str(b.get("data") or "").startswith(NOTIFY_CB_OK)]
+        if r: rows.append(r)
+    return InlineKeyboardMarkup(rows) if rows else None
+
+async def core_youtube(media_id,action):
+    try:
+        with open(INTERNAL_KEY_FILE,encoding="utf-8") as f: key=f.read().strip()
+        import httpx
+        async with httpx.AsyncClient(timeout=20,trust_env=False) as cl:
+            r=await cl.post(CORE_URL+"/internal/youtube",json={"media_id":media_id,"action":action},
+                            headers={"X-Internal-Key":key})
+        return r.status_code==200
+    except Exception as e:
+        logger.warning(f"core youtube: {e}"); return False
+
+async def youtube_cb(query):
+    """دکمه‌ی کارت «ریلز تازه ← یوتیوب؟» (فقط مالک و مدیرها)."""
+    if not is_admin(query.from_user.id):
+        return await query.answer("فقط مدیر",show_alert=True)
+    ok_=query.data.startswith("yt_ok_"); mid=query.data[6:]
+    done=await core_youtube(mid,"ok" if ok_ else "no")
+    try: await query.edit_message_reply_markup(reply_markup=None)
+    except Exception: pass
+    await query.answer(("⏳ بارگذاری در یوتیوب شروع شد؛ نتیجه همین‌جا می‌آید" if ok_ else "✖️ بارگذاری نمی‌شود")
+                       if done else "⚠️ هسته در دسترس نبود؛ از پنل ← محتوا ← یوتیوب بزنید",show_alert=True)
 
 async def _ig_notify_loop(bot):
     while True:
