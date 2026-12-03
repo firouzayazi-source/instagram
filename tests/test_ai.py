@@ -243,7 +243,7 @@ async def test_fallback_provider_and_custom_price(env, monkeypatch):
         d = await ai.decide(c, channel="dm", text="قیمت؟", user_id="u")
         assert d.action == "reply" and backup.calls[0]["model"] == s["fallback_model"]
         row = c.execute("SELECT model, cost, error FROM ai_log WHERE id=?", (d.log_id,)).fetchone()
-        assert row["model"] == f"openai:{s['fallback_model']}" and "overloaded" in row["error"]
+        assert row["model"] == f"openai:{s['fallback_model']}" and "شلوغ" in row["error"]
         assert row["cost"] == pytest.approx((100 * 1.0 + 50 * 2.0 + 2000 * 1.0) / 1e6)
 
         # سرویس بدون کلید و بدون پشتیبان: no_api_key
