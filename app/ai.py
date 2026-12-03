@@ -499,6 +499,52 @@ def is_emoji_only(text: str) -> bool:
     return not _HAS_LETTER.search(normalize(text))
 
 
+# خطاهای رایج سرویس‌های هوش مصنوعی به فارسی ساده (۱۳ آذر ۱۴۰۵): «اعتبار تمام شده» به‌جای متن انگلیسی بلند
+_PLAIN = (
+    (("credit balance is too low", "insufficient_quota", "exceeded your current quota", "insufficient credits",
+      "insufficient balance", "billing"), "اعتبار حساب سرویس هوش مصنوعی تمام شده؛ حساب API را شارژ کنید"),
+    (("invalid x-api-key", "invalid api key", "incorrect api key", "authentication_error", "invalid_api_key",
+      " 401", "unauthorized"), "کلید API نامعتبر یا باطل است؛ کلید تازه در پنل ثبت کنید"),
+    (("permission_error", "forbidden", " 403"), "این کلید اجازه‌ی این کار را ندارد (۴۰۳)"),
+    (("rate_limit", " 429", "too many requests"), "سقف تعداد درخواست سرویس پر شد؛ چند دقیقه بعد خودش درست می‌شود"),
+    (("overloaded", " 529", " 503", " 502", "service unavailable"), "سرویس هوش مصنوعی موقتاً شلوغ یا در دسترس نیست"),
+    (("timed out", "timeout", "connecterror", "connection error", "network"), "اتصال به سرویس هوش مصنوعی برقرار نشد"),
+)
+_CREDIT_KEYS = _PLAIN[0][0]
+
+
+def plain_error(e) -> str:
+    """متن کوتاه فارسی برای خطای سرویس هوش مصنوعی؛ ناشناخته: نوع خطا و ابتدای پیام."""
+    t = str(e)
+    low = t.lower()
+    for keys, fa_msg in _PLAIN:
+        if any(k in low for k in keys):
+            return fa_msg
+    return f"{type(e).__name__ if not isinstance(e, str) else 'خطا'}: {t[:160]}"
+
+
+def is_credit_error(e) -> bool:
+    low = str(e).lower()
+    return any(k in low for k in _CREDIT_KEYS)
+
+
+def note_failure(c, e) -> None:
+    """اعتبار تمام شده را یک بار در ۱۲ ساعت به مالک در تلگرام خبر می‌دهد (ربات بی‌صدا روی مغز آفلاین می‌ماند)."""
+    if not is_credit_error(e):
+        return
+    now = time.time()
+    try:
+        if now - float(db.kv_get(c, "ai_credit_alert") or 0) < 12 * 3600:
+            return
+        db.kv_set(c, "ai_credit_alert", str(now))
+        from . import tg_notify
+        tg_notify.send("⚠️ اعتبار حساب API هوش مصنوعی تمام شده. ربات از کار نیفتاده و با مغز آفلاین جواب می‌دهد؛ "
+                       "فروشنده‌ی هوشمند، بازبینی شبانه و فهم عکس تا شارژ خاموش‌اند. شارژ: console.anthropic.com ← Plans & Billing",
+                       to="owner")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _log(c, d: Decision, *, event_id, channel, user_id, username, text, model="", cost=0.0, error=None, is_test=False):
     u = d.usage
     d.log_id = c.execute(
@@ -576,7 +622,8 @@ async def decide(c, *, channel: str, text: str, user_id: str, username: str | No
             result = (prov, mdl, *await get_client(prov).complete(mdl, system, messages, s["effort"]))
             break
         except Exception as e:  # noqa: BLE001
-            errors.append(f"{PROVIDERS[prov]['label']}: {str(e)[:300]}")
+            errors.append(f"{PROVIDERS[prov]['label']}: {plain_error(e)}")
+            note_failure(c, e)
     if result is None:
         reason = "no_api_key" if missing == len(attempts) else ""
         return _log(c, Decision("error", skip_reason=reason), model=_label(*attempts[0]),
@@ -663,7 +710,8 @@ async def _decide_agent(c, s: dict, channel: str, text: str, user_id: str, usern
         try:
             r = await agent.run(client, mdl, s, msg)
         except Exception as e:  # noqa: BLE001
-            err = f"{mdl}: {str(e)[:300]}"
+            err = f"{mdl}: {plain_error(e)}"
+            note_failure(c, e)
             r = None
             continue
         used = mdl

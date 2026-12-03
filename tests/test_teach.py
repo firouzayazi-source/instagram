@@ -123,3 +123,38 @@ os._exit(0)
 """ % str(TG)
     r = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=120)
     assert "OK" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
+
+
+CREDIT = ("400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade "
+          "or purchase credits. (request_id: req_x, path: /v1/messages)")
+
+
+def test_plain_errors_and_credit_alert(teach_env):
+    assert "شارژ" in ai.plain_error(RuntimeError(CREDIT))
+    assert "نامعتبر" in ai.plain_error(RuntimeError("401 invalid x-api-key"))
+    assert "شلوغ" in ai.plain_error(RuntimeError("529 overloaded_error"))
+    assert ai.plain_error(ValueError("something odd")).startswith("ValueError: something odd")
+
+    class Broke:
+        async def complete(self, *a, **k):
+            raise RuntimeError(CREDIT)
+    ai.set_client(Broke(), "anthropic")
+    with db.connect() as c:
+        with pytest.raises(RuntimeError, match="شارژ"):
+            asyncio.run(teach.backlog(c))
+        with pytest.raises(RuntimeError):
+            asyncio.run(teach.backlog(c))
+    notes = [json.loads(f.read_text(encoding="utf-8")) for f in (teach_env / "notify").glob("*.json")]
+    assert len(notes) == 1 and "اعتبار" in notes[0]["text"] and notes[0]["to"] == "owner"     # یک بار در ۱۲ ساعت
+
+
+def test_night_review_records_plain_error(teach_env):
+    class Broke:
+        async def complete(self, *a, **k):
+            raise RuntimeError(CREDIT)
+    ai.set_client(Broke(), "anthropic")
+    with db.connect() as c:
+        c.execute("INSERT INTO ai_log(created_at,channel,user_id,input,action,status,is_test) "
+                  "VALUES (strftime('%s','now'),'dm','u1','سلام','reply','sent',0)")
+        assert asyncio.run(review.run(c, force=True)) is None
+        assert "شارژ" in db.kv_get(c, "night_review_error")

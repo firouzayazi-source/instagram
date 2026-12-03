@@ -183,7 +183,9 @@ async def run(c, now: float | None = None, force: bool = False) -> dict | None:
                                                              hint=HINT, max_tokens=4096)
         out = ai.parse_output(raw)
     except Exception as e:  # noqa: BLE001
-        print("night review failed:", e)
+        print("night review failed:", ai.plain_error(e))
+        ai.note_failure(c, e)
+        db.kv_set(c, "night_review_error", ai.plain_error(e))
         return None
     cost = ai.cost_usd(ai._label(prov, mdl), usage, s)
     rep = clean(out, {x["id"] for x in data["intents"]})
@@ -194,6 +196,7 @@ async def run(c, now: float | None = None, force: bool = False) -> dict | None:
               (now, "review", "بازبینی شبانه", "review", ai._label(prov, mdl), usage.get("input_tokens", 0),
                usage.get("output_tokens", 0), cost, "none"))
     db.kv_set(c, KEY_LAST, json.dumps(rep, ensure_ascii=False))
+    db.kv_set(c, "night_review_error", "")
     if shared_kb.ready():
         try:
             shared_kb._queue({"op": "review_suggest", "at": now, "summary": rep["summary"],

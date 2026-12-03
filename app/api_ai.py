@@ -57,7 +57,9 @@ async def run_review():
             raise HTTPException(422, "هوش مصنوعی روشن نیست یا کلیدش ثبت نشده")
         rep = await review.run(c, force=True)
     if rep is None:
-        raise HTTPException(422, "گفتگویی برای بازبینی نبود یا سرویس هوش مصنوعی جواب نداد")
+        with db.connect() as c2:
+            why = db.kv_get(c2, "night_review_error")
+        raise HTTPException(422, why or "گفتگویی برای بازبینی نبود یا سرویس هوش مصنوعی جواب نداد")
     return {"review": rep}
 
 
