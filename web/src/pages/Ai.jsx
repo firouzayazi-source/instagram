@@ -155,6 +155,11 @@ function CoreBrain({ st }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   useEffect(() => { api.get('/api/ai/review').then((r) => setRev(r.review)).catch(() => {}) }, [])
+  const [teaching, setTeaching] = useState(false)
+  async function teach() {
+    setErr('')
+    try { await api.post('/api/ai/teach/run', {}); setTeaching(true) } catch (e) { setErr(e.message) }
+  }
   async function runNow() {
     setBusy(true); setErr('')
     try { setRev((await api.post('/api/ai/review/run', {})).review) } catch (e) { setErr(e.message) }
@@ -177,6 +182,9 @@ function CoreBrain({ st }) {
         </div>
       ) : <p className="muted">هنوز بازبینی‌ای انجام نشده. هر شب ساعت ۳ خودکار انجام می‌شود (هوش مصنوعی باید روشن باشد).</p>}
       <button type="button" className="btn sm" disabled={busy} onClick={runNow}>{busy ? 'در حال بازبینی…' : 'بازبینی همین حالا'}</button>
+      <h3 style={{ marginBottom: 4 }}>🎓 آموزش یک‌باره</h3>
+      <p className="muted" style={{ margin: 0 }}>هوش مصنوعی کل صف سؤال‌های نفهمیده را دسته‌بندی می‌کند و برای هر موضوع آماده چند شکل تازه از همان سؤال می‌سازد (هر جمله پیش از پیشنهاد با خود موتور فهم سنجیده می‌شود). همه صفحه‌به‌صفحه برای تأیید شما به چت ربات تلگرام می‌آید؛ چیزی خودکار اعمال نمی‌شود. چند دقیقه طول می‌کشد و هزینه‌اش در همین صفحه ثبت می‌شود.</p>
+      <button type="button" className="btn sm" disabled={teaching} onClick={teach}>{teaching ? 'شروع شد؛ نتیجه در تلگرام می‌آید' : 'آموزش یک‌باره'}</button>
       {err && <p className="err">{err}</p>}
     </section>
   )

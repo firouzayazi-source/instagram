@@ -486,3 +486,30 @@ def youtube_skip(media_id: str):
     with db.connect() as c:
         youtube.skip(c, media_id)
     return {"ok": True}
+
+
+# ---------- آموزش یک‌باره‌ی مغز آفلاین (۱۲ آذر ۱۴۰۵) ----------
+_teach_running = {"on": False}
+
+
+@router.post("/teach/run")
+async def teach_run(only: str = Query("all", pattern="^(all|backlog|paraphrase)$")):
+    """در پس‌زمینه؛ پیشنهادها صفحه‌به‌صفحه برای تأیید به ربات تلگرام می‌روند و خلاصه با هزینه در تلگرام می‌آید."""
+    import asyncio as _aio
+    from . import teach, tg_notify
+    if _teach_running["on"]:
+        raise HTTPException(409, "آموزش همین الان در حال اجراست")
+
+    async def job():
+        _teach_running["on"] = True
+        try:
+            rep = await teach.run(only)
+            tg_notify.send(f"🎓 آموزش یک‌باره تمام شد: {rep['backlog']} پیشنهاد از صف نفهمیده‌ها، "
+                           f"{rep['paraphrase']} جمله‌ی تازه‌ی سنجیده؛ {rep['pages']} صفحه برای تأیید در چت ربات. "
+                           f"هزینه: ${rep['cost']}", to="owner")
+        except Exception as e:  # noqa: BLE001
+            tg_notify.send(f"⚠️ آموزش یک‌باره انجام نشد: {str(e)[:200]}", to="owner")
+        finally:
+            _teach_running["on"] = False
+    _aio.get_running_loop().create_task(job())
+    return {"ok": True, "started": True}

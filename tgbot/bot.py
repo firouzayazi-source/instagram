@@ -3135,6 +3135,18 @@ def review_kb(r):
 
 async def review_apply(x):
     """یک پیشنهاد تأییدشده را اعمال می‌کند. خروجی: متن کوتاه نتیجه."""
+    if x["kind"]=="ignore":          # آموزش یک‌باره: «سؤال نیست» ← فقط از صف نفهمیده‌ها پاک می‌شود
+        try: await unmatched_remove(x["q"])
+        except Exception: pass
+        return "از فهرست نفهمیده‌ها پاک شد"
+    if x["kind"]=="examples":        # آموزش یک‌باره: چند شکل تازه از سؤال‌های یک موضوع
+        it=faq_item(x["iid"])
+        if not it: return "موضوع دیگر وجود ندارد"
+        new=[e for e in x.get("examples") or [] if e not in (it.get("examples") or [])]
+        it.setdefault("examples",[]).extend(new)
+        await save_faq()
+        reg_add([(e,it["id"]) for e in new])
+        return f"{to_fa(len(new))} جمله به «{faq_title(it)}» اضافه شد"
     if x["kind"]=="example":
         it=faq_item(x["iid"])
         if not it: return "موضوع دیگر وجود ندارد"
@@ -3146,6 +3158,71 @@ async def review_apply(x):
         return f"یاد گرفت: یعنی «{faq_title(it)}»"
     it=await unm_make_intent([x["q"]],x["answer"])
     return "جواب تازه ساخته شد"
+
+# ── آموزش یک‌باره (app/teach.py، ۱۲ آذر ۱۴۰۵): صفحه‌های ۱۰تایی پیشنهاد، هر صفحه یک پیام با ✅ / ✖️ / تأیید همه
+TEACH_KEEP = 40
+
+def teach_store(op):
+    items=[]
+    for i,x in enumerate(op.get("items") or []):
+        if not isinstance(x,dict) or not x.get("q"): continue
+        k=x.get("kind")
+        if k in ("example","examples") and not faq_item(str(x.get("iid") or "")): continue
+        if k=="new_answer" and not str(x.get("answer") or "").strip(): continue
+        if k not in ("example","examples","new_answer","ignore"): continue
+        items.append({"id":f"{i}","q":str(x["q"])[:200],"kind":k,"iid":str(x.get("iid") or ""),
+                      "answer":str(x.get("answer") or "")[:700],"why":str(x.get("why") or "")[:200],
+                      "examples":[str(e)[:120] for e in (x.get("examples") or [])][:40],"st":"new"})
+    if not items: return None,None
+    pages=settings.setdefault("ai_teach",{})
+    tok=secrets.token_hex(3)
+    pages[tok]={"title":str(op.get("title") or "")[:80],"page":op.get("page"),"pages":op.get("pages"),"items":items}
+    for k in list(pages)[:-TEACH_KEEP]: pages.pop(k,None)
+    return tok,pages[tok]
+
+def teach_text(p):
+    head=f"<b>{esc(p['title'] or '🎓 آموزش ربات')}</b>"
+    if p.get("pages"): head+=f"  ·  صفحه‌ی {to_fa(p.get('page') or 1)} از {to_fa(p['pages'])}"
+    out=[head,HR]
+    for k,x in enumerate(p["items"],1):
+        mark={"ok":"✅ ","no":"✖️ "}.get(x["st"],"")
+        if x["kind"]=="example":
+            it=faq_item(x["iid"]); out.append(f"{mark}{to_fa(k)}. «{esc(_fit(x['q'],70))}» ← یعنی «{esc(faq_title(it) if it else '?')}»")
+        elif x["kind"]=="examples":
+            it=faq_item(x["iid"])
+            out.append(f"{mark}{to_fa(k)}. «{esc(faq_title(it) if it else '?')}»: {to_fa(len(x['examples']))} جمله‌ی تازه، مثل "
+                       +"، ".join(f"«{esc(_fit(e,40))}»" for e in x["examples"][:3]))
+        elif x["kind"]=="ignore":
+            out.append(f"{mark}{to_fa(k)}. «{esc(_fit(x['q'],70))}» ← 🗑 سؤال نیست، از فهرست پاک شود")
+        else:
+            out.append(f"{mark}{to_fa(k)}. «{esc(_fit(x['q'],70))}» ← جواب تازه:\n    «{esc(_fit(x['answer'],200))}»")
+        if x.get("why") and x["kind"]!="examples": out.append(f"    <i>{esc(_fit(x['why'],90))}</i>")
+    out += ["","<i>پیشنهادها را هوش مصنوعی داده؛ پیش از تأیید بخوانید.</i>"]
+    return _fit("\n".join(out),TEXT_LIMIT)
+
+def teach_kb(tok,p):
+    pend=[(k,x) for k,x in enumerate(p["items"],1) if x["st"]=="new"]
+    rows=[[InlineKeyboardButton(f"✅ {to_fa(k)}",callback_data=f"tc_ok_{tok}_{x['id']}"),
+           InlineKeyboardButton(f"✖️ {to_fa(k)}",callback_data=f"tc_no_{tok}_{x['id']}")] for k,x in pend]
+    if len(pend)>1: rows.append([InlineKeyboardButton("✅ تأیید همه‌ی این صفحه",callback_data=f"tc_all_{tok}")])
+    return InlineKeyboardMarkup(rows) if rows else None
+
+async def teach_callback(query,data):
+    parts=data.split("_")            # tc ok|no|all tok [id]
+    p=(settings.get("ai_teach") or {}).get(parts[2] if len(parts)>2 else "")
+    if not p: return await query.answer("این صفحه دیگر نیست",show_alert=True)
+    if parts[1]=="all": sel=[x for x in p["items"] if x["st"]=="new"]
+    else: sel=[x for x in p["items"] if len(parts)>3 and x["id"]==parts[3] and x["st"]=="new"]
+    if not sel: return await query.answer("قبلاً بررسی شده")
+    res=[]
+    for x in sel:
+        if parts[1]=="no": x["st"]="no"; res.append("رد شد")
+        else: res.append(await review_apply(x)); x["st"]="ok"
+    await save_settings()
+    warn=reg_warn() if parts[1]!="no" else ""
+    await query.answer(("✅ "+"؛ ".join(res[:3]))[:190] if parts[1]!="no" else "✖️ رد شد",show_alert=bool(warn))
+    try: await query.message.edit_text(teach_text(p)+(esc(warn) if warn else ""),parse_mode="HTML",reply_markup=teach_kb(parts[2],p))
+    except Exception as e: logger.debug(f"teach edit: {e}")
 
 async def review_callback(query,data):
     r=settings.get("ai_review")
@@ -3965,6 +4042,8 @@ async def callbacks(update:Update,ctx:ContextTypes.DEFAULT_TYPE):
             human_until.pop(cu,None); set_human(cu,ctx.bot)   # pop تا خبرِ ورود در تاپیک بیاید
             await query.answer("🧑‍💼 گفتگو دست شماست")
         return
+    if data.startswith("tc_") and is_admin(uid):
+        await teach_callback(query,data); return
     if data.startswith("sg_") and is_admin(uid):
         await review_callback(query,data); return
     if data.startswith("txfix_") and is_admin(uid):
@@ -5473,6 +5552,14 @@ async def topic_relay(update:Update,ctx:ContextTypes.DEFAULT_TYPE):
     await deliver_reply(ctx,msg,target,msg.reply_to_message)
     raise ApplicationHandlerStop
 
+STAFF_PAIRS_FILE = "staff_pairs.json"
+
+async def staff_pair_add(q,a):
+    """سؤال مشتری + جواب متنی همکار (۳۰۰ تای آخر)؛ بازبینی شبانه از آن جواب استاندارد عمومی پیشنهاد می‌دهد."""
+    d=await _rj(STAFF_PAIRS_FILE,list)
+    d.append({"q":str(q)[:300],"a":str(a)[:600],"ts":time.time()})
+    await _wj(STAFF_PAIRS_FILE,d[-300:])
+
 async def deliver_reply(ctx,msg,target,src):
     """پاسخ تیم (از چت خصوصی یا تاپیک) را برای مشتری می‌فرستد."""
     # میان‌بر: به‌جای تایپ دوباره‌ی متن، فقط #کلیدواژه — همان جواب آماده می‌رود.
@@ -5532,6 +5619,9 @@ async def deliver_reply(ctx,msg,target,src):
         u=unmatched_find(lt[0])
         if u and not u.get("reply"):
             u["reply"]=msg.text[:500]; await save_unmatched()
+    if msg.text and not KNOWLEDGE_DIR:      # برای بازبینی شبانه: جواب همکار ← پیشنهاد جواب استاندارد (۱۲ آذر ۱۴۰۵)
+        q=(lt or _last_q.get(target) or (None,))[0]
+        if q: _bg(staff_pair_add(q,msg.text),"staff pair")
     # جواب همکار به سؤالی که ربات نتوانست: «🧠 یاد بگیر» تا از این به بعد خود ربات جواب بدهد
     lq=_last_q.get(target)
     if msg.text and lq and time.time()-lq[1]<6*3600 and get_setting("assistant") and _learnable(lq[0]):
@@ -6167,6 +6257,12 @@ async def process_panel_inbox(bot=None):
         except OSError as e:
             logger.error(f"panel op {f}: پاک نشد، اعمال نمی‌شود: {e}"); continue
         if op is None: continue
+        if isinstance(op,dict) and op.get("op")=="teach_suggest":      # آموزش یک‌باره (app/teach.py)
+            try:
+                tok,pg=teach_store(op); await save_settings()
+                if bot and tok: await bot.send_message(OWNER_ID,teach_text(pg),parse_mode="HTML",reply_markup=teach_kb(tok,pg))
+            except Exception as e: logger.warning(f"panel op {f}: {e}")
+            continue
         if isinstance(op,dict) and op.get("op")=="review_suggest":     # بازبینی شبانه‌ی مغز مرکزی
             try:
                 r=review_store(op); await save_settings()
