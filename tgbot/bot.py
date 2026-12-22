@@ -957,9 +957,9 @@ async def topic_head(user):
             r=await c.fetchone(); src=_src_label(r[0] if r else "")
     except Exception: pass
     uname=f" · @{esc(user.username)}" if user.username else ""
-    return (f"🙋‍♂️ <b>مشتری تازه</b>\n"
+    return (f"🙋‍♂️ <b>مشتری تازه در {HERE}</b>\n"
             f"👤 <b>{esc(user.first_name or '—')}</b>{uname}\n🆔 <code>{user.id}</code>\n"
-            f"{(src+'   ') if src else ''}🕐 {_hhmm()}\n"
+            +(f"🚪 اولین ورود: {src}\n" if src else "")+f"🕐 {_hhmm()}\n"
             "<i>✍️ جواب شما همین‌جا برای مشتری می‌رود · یادداشت داخلی با !</i>")
 
 _last_q: dict = {}       # uid ← (سؤالی که ربات جوابش را نداد، زمان)
@@ -1015,7 +1015,7 @@ async def hot_check(bot,user):
     except Exception: pass
     why="، ".join(x for x,ok in (("قیمت و محصول را دید",g["look"]),("شرایط خرید را پرسید",g["buy"]),
                                  ("آدرس، ساعت یا تماس را خواست",g["visit"])) if ok)
-    text=(f"🔥 <b>مشتری داغ</b> — {esc(user.first_name or '—')}"+(f" · @{esc(user.username)}" if user.username else "")
+    text=(f"🔥 <b>مشتری داغ</b> · {HERE} — {esc(user.first_name or '—')}"+(f" · @{esc(user.username)}" if user.username else "")
           +(f"\n📱 {esc(g['product'])}" if g["product"] else "")+f"\n{esc(why)}\n<i>الان بهترین وقت برای یک پیام شخصی است.</i>")
     gid=support_group(); tid=await topic_of(user.id) if gid else 0
     try:
@@ -1035,9 +1035,9 @@ async def tx_flush(bot,user):
     if not replies or any(w in replies[0] for w in _UNSURE):
         _last_q[user.id]=(t["q"],time.time())       # تا جواب همکار پیشنهاد «یاد بگیر» بگیرد
     menu_tap=any(m.get("label")==t["q"] for m in menu_cfg)
-    r=_recent.setdefault(user.id,[]); r.append(("مشتری",_plain(t["q"],300)))
-    if replies: r.append(("ربات",_plain(replies[0],300)))
-    del r[:-8]
+    r=_recent.setdefault(user.id,[]); r.append(("مشتری",_plain(t["q"],500)))
+    if replies: r.append(("ربات",_plain(" ".join(replies[:2]),500)))
+    del r[:-10]
     if len(_recent)>3000: _recent.pop(next(iter(_recent)))
     kb=None
     if menu_tap and replies and not t["urgent"]:
@@ -1069,7 +1069,7 @@ async def tx_flush(bot,user):
     except Exception as e: logger.error(f"transcript {user.id}: {e}")
     if not in_topic and not menu_tap:
         # بی تاپیک: همان کارت در چت خصوصی مدیرها، با نام مشتری؛ ریپلای روی کارت = جواب به مشتری
-        head=(f"👤 <b>{esc(user.first_name or '—')}</b>"+(f" · @{esc(user.username)}" if user.username else "")+
+        head=(f"{HERE}  ·  👤 <b>{esc(user.first_name or '—')}</b>"+(f" · @{esc(user.username)}" if user.username else "")+
               f" · <code>{user.id}</code>\n")
         rows=(list(kb.inline_keyboard) if kb else [])+list(reply_kb(user.id).inline_keyboard)
         for aid in await card_targets(user.id):
@@ -1157,7 +1157,7 @@ async def customer_card(uid):
     src=(row[1] if row else "") or ""
     first=(row[0] if row else "") or ""
     head=[]
-    if src: head.append(SOURCE_LABELS.get(src,f"🎯 {src}"))
+    if src: head.append("🚪 اولین ورود: "+SOURCE_LABELS.get(src,f"🎯 {src}"))
     if first:
         a=ago_text(first)
         # تازه‌وارد یعنی همین امروز رسیده — «از ۳ دقیقه پیش اینجاست» بی‌معنی است
@@ -2285,6 +2285,7 @@ _UNM_MIN, _UNM_MAX = 3, 200   # کوتاه‌تر از این حرف نیست، 
 # بازبینی هفتگی، خوشه‌ها و «یاد بگیر» روی همه کار می‌کند و یادگرفته در دانش مشترک به هر سه می‌رسد.
 SRC_ICON = {"tg":"✈️","bale":"💬","ig":"📸"}
 MY_SRC = "bale" if IS_BALE else "tg"
+HERE = "💬 بله" if IS_BALE else "✈️ تلگرام"      # کانالی که پیام واقعاً در آن نوشته شده (خط اول هر کارت مشتری)
 
 def unm_src(it):
     """نشان پلتفرم‌هایی که این سؤال از آن‌ها آمده؛ برای سؤال فقط تلگرام خالی (مثل قبل)."""
@@ -5411,7 +5412,7 @@ async def forward_to_admin(update:Update,ctx:ContextTypes.DEFAULT_TYPE,kind="",a
         try: await record_event(user.id,EV_MSG)
         except Exception as e: logger.debug(f"record_event msg: {e}")
     uname=f"@{user.username}" if user.username else "—"
-    head=URGENT_LABELS.get(urgent) or f"💬 {kind or 'پیام'} از مشتری"
+    head=f"{HERE} · "+(URGENT_LABELS.get(urgent) or f"{kind or 'پیام'} از مشتری")
     card=(f"<b>{esc(head)}</b>\n{HR}\n"
           f"👤 {esc(user.first_name or '—')}  ·  {esc(uname)}\n🆔 <code>{user.id}</code>")
     if getattr(msg,"text",None):
@@ -6342,8 +6343,12 @@ async def _status_loop():
 CORE_URL = os.getenv("CORE_URL","http://127.0.0.1:8011")
 INTERNAL_KEY_FILE = os.path.join("..","internal.key")      # /opt/igbot/data/internal.key
 
-async def core_think(text,user,dry=False):
-    """جواب هوش مصنوعی مرکزی: {"action": "reply"|"handoff", "reply": ...} یا None اگر خاموش/در دسترس نبود."""
+_core_pause = {"all":0.0,"first":0.0}     # هسته جواب نداد یا خاموش است: مدتی دوباره معطلش نمی‌شویم
+
+async def core_think(text,user,dry=False,first=False,product=""):
+    """جواب هوش مصنوعی مرکزی: {"action": "reply"|"handoff", "reply": ...} یا None اگر خاموش/در دسترس نبود.
+    first: پیش از موتور آفلاین می‌پرسیم (هسته‌ی مرکزی اول)؛ اگر در پنل خاموش باشد فوراً «core_off» می‌گیرد."""
+    if time.time()<_core_pause["all"] or (first and time.time()<_core_pause["first"]): return None
     try:
         with open(INTERNAL_KEY_FILE,encoding="utf-8") as f: key=f.read().strip()
     except OSError: return None
@@ -6351,16 +6356,19 @@ async def core_think(text,user,dry=False):
     try:
         import httpx
         # فروشنده‌ی هوشمند ممکن است چند نوبت ابزار بزند (و یک دور وارسی)، پس مهلت بیشتر
-        async with httpx.AsyncClient(timeout=90,trust_env=False) as cl:
+        async with httpx.AsyncClient(timeout=50 if first else 90,trust_env=False) as cl:
             r=await cl.post(CORE_URL+"/internal/think",headers={"X-Internal-Key":key},
                             json={"channel":CORE_CHANNEL,"user_id":str(user.id),"username":user.username or "",
-                                  "text":(text or "")[:2000],"test":bool(dry),
-                                  "context":[list(x) for x in _recent.get(user.id,[])][-6:]})
+                                  "text":(text or "")[:2000],"test":bool(dry),"first":bool(first),"product":product or "",
+                                  "context":[list(x) for x in _recent.get(user.id,[])][-10:]})
         if r.status_code!=200:
             logger.warning(f"core think: HTTP {r.status_code}"); return None
         d=r.json()
     except Exception as e:
+        _core_pause["all"]=time.time()+45
         logger.warning(f"core think: {type(e).__name__}: {e}"); return None
+    if d.get("skip_reason")=="core_off": _core_pause["first"]=time.time()+60
+    elif d.get("action")=="error": _core_pause["all"]=time.time()+45
     if d.get("action") in ("reply","handoff") and (d.get("reply") or "").strip(): return d
     return None
 
@@ -6516,7 +6524,7 @@ async def order_done(bot,user,oid):
     _bg(record_event(user.id,"rsv"),"ev order")
 
 # ════════════════════════════════════════════════
-#  خبرهای اینستاگرام (ارجاع، سفارش…) به گروه پشتیبانی، تاپیک «📸 اینستاگرام»
+#  خبرهای هسته به گروه پشتیبانی: «📸 اینستاگرام»، «🛒 سفارش‌ها»، «⚙️ سیستم و گزارش‌ها»
 # ════════════════════════════════════════════════
 IG_NOTIFY_DIR = "notify"
 
@@ -6529,7 +6537,7 @@ async def process_ig_notify(bot):
         try:
             with open(p,encoding="utf-8") as fh: d=json.load(fh)
             text=str(d.get("text") or "")[:3500]
-            topic="orders" if d.get("topic")=="orders" else ""
+            topic=d.get("topic") if d.get("topic") in ("orders","ig") else ""
             kb=_notify_kb(d.get("buttons")); to_owner=d.get("to")=="owner"
             photo=str(d.get("photo") or "")
             if not photo.startswith("https://"): photo=""
@@ -6545,8 +6553,9 @@ async def process_ig_notify(bot):
             continue
         sent=False
         gid=support_group()
-        # سفارش‌های همه‌ی کانال‌ها در تاپیک «🛒 سفارش‌ها»؛ بقیه‌ی خبرهای اینستاگرام در «📸 اینستاگرام»
-        tkey,tname=("orders_topic","🛒 سفارش‌ها") if topic=="orders" else ("ig_topic","📸 اینستاگرام")
+        # «📸 اینستاگرام» فقط پیام واقعی مشتری در اینستاگرام؛ خبرهای خود برنامه و گزارش‌ها تاپیک جدا دارند
+        tkey,tname={"orders":("orders_topic","🛒 سفارش‌ها"),"ig":("ig_topic","📸 اینستاگرام")}.get(
+            topic,("sys_topic","⚙️ سیستم و گزارش‌ها"))
         if gid:
             tid=settings.get(tkey)
             if not tid:
@@ -8069,7 +8078,7 @@ async def run_intent(msg,item,user,bot,lead="",product="",dry=False,text="",tail
 async def notify_handoff(bot,user,why="درخواست صحبت با همکار",icon="🧑‍💼",extra=""):
     """وقتی مشتری با دکمه (نه با پیام) همکار را خواست، پیامی نیست که فوروارد
     شود؛ یک کارت برای مدیرها می‌رود که روی همان ریپلای بزنند."""
-    card=(f"<b>{icon} {esc(why)}</b>\n{HR}\n"
+    card=(f"<b>{icon} {esc(why)}</b>  ·  {HERE}\n{HR}\n"
           f"👤 {esc(user.first_name or '—')}"+(f"  ·  @{esc(user.username)}" if user.username else "")+
           f"\n🆔 <code>{user.id}</code>")
     if extra: card+=f"\n{esc(extra)}"
@@ -8144,11 +8153,11 @@ async def _dialog_reply(update,ctx,msg,user,text,a,lead,mood,prod,c,dry):
         return True
     return False
 
-async def _core_reply(update,ctx,msg,user,text,lead,prod,dry):
+async def _core_reply(update,ctx,msg,user,text,lead,prod,dry,first=False):
     """جواب مغز مرکزی (هوش مصنوعی) اگر روشن است. None: خاموش یا بی‌جواب؛ وگرنه نتیجه‌ی رسیدگی."""
     _stop_typing=asyncio.Event()
     if not dry: _bg(_keep_typing(ctx.bot,msg.chat_id,_stop_typing),"typing loop")
-    try: ai=await core_think(text,user,dry)
+    try: ai=await core_think(text,user,dry,first=first,product=canon_product(prod)) if first else await core_think(text,user,dry)
     finally: _stop_typing.set()
     if not ai: return None
     brain_ctx[user.id]={"ts":time.time(),"product":prod}
@@ -8241,10 +8250,12 @@ async def assistant_reply(update,ctx,text,user,dry=False):
 
     # ۲٫۲) موقعیت‌ها («واریز کردم»، «سفارشم کجاست»، «گرونه») و سؤال ادامه‌دار درباره‌ی مدل گفتگو («باتریش چنده؟»)
     ctx_prod=c.get("product","") if now-c.get("ts",0)<CTX_TTL else ""
+    # هسته‌ی مرکزی اول: هر پیامی که جواب آماده‌ی کوتاه و روشن ندارد. خاموش یا بی‌جواب: موتور آفلاین پایین (مشتری معطل نمی‌ماند)
+    if not dialog.instant(text,a,catalog.parse(text) if catalog.items else {},c.get("intent")=="i_tradein" and bool(ctx_prod or now-c.get("ts",0)<CTX_TTL),
+                          brain.match_all(text,intents),ctx_prod):
+        done=await _core_reply(update,ctx,msg,user,text,"",ctx_prod,dry,first=True)
+        if done is not None: return done
     if await _dialog_reply(update,ctx,msg,user,text,a,lead,mood,ctx_prod,c,dry): return True
-    # پیام بلند و چندبخشی: اگر مغز مرکزی روشن است همان جواب بدهد، نه موتور آفلاین به یک تکه‌اش
-    if dialog.is_long(text) and mood!="issue" and await _core_reply(update,ctx,msg,user,text,lead,ctx_prod,dry):
-        return True
 
     # ۲٫۴) مشخصات، رنگ‌ها، حافظه‌ها و سال عرضه‌ی هر محصول اپل از دانشنامه (apple_db؛ ۶ آذر ۱۴۰۵) — نه قیمت و موجودی
     if mood!="issue":

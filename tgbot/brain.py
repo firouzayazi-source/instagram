@@ -738,7 +738,9 @@ def score_intent(item, msg_forms, msg_content):
             continue
         cover = len(ex_content & msg_content) / len(ex_content)
         if cover >= EXAMPLE_MIN:
-            score = max(score, 1.0 + cover)
+            # «چه گوشی هایی دارید» فقط کلمه‌ی عمومی دارد؛ نباید از «گارانتیِ گوشی‌های شما» جلو بزند
+            plain = all(w in GENERIC or w in WEAK or stem(w) in GENERIC or w in ("ها", "هایی", "های") for w in ex_content)
+            score = max(score, 0.95 if plain else 1.0 + cover)
             longest = max(longest, len(norm(ex)))
     return score, longest
 
@@ -1072,7 +1074,7 @@ def mood(text):
     has = lambda xs: any(f" {norm(x)} " in t or f" {norm(x)}" in t for x in xs)
     if has(_COMPLAINT):
         return "complaint"
-    issue = has(_ISSUE)
+    issue = has(_ISSUE) and not re.search(r"(?<!\S)(?:اگه|اگر|شاید|یه وقت|ممکنه)(?!\S)", t)     # «اگه خراب شد» پرسش است، نه خرابی
     if issue and has(_BOUGHT):
         return "complaint"        # مشکلِ بعد از خرید از خودِ ما
     if has(_WAIT):

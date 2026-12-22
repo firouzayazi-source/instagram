@@ -57,7 +57,7 @@ def test_funnel_and_digest(tmp_path, monkeypatch):
         assert (fn["comments"], fn["auto_dms"], fn["auto_public"], fn["dm_in"], fn["waiting"], fn["tg_entries"]) == (3, 2, 2, 1, 1, 2)
         assert fn["posts"][0]["media_id"] == "p1" and fn["posts"][0]["comments"] == 3 and fn["posts"][0]["dms"] == 2
         text = monitor.digest_text(c, now)
-        assert "کامنت تازه: ۳" in text and "دایرکت خودکار: ۲" in text and "ورود به ربات از اینستاگرام: ۲" in text
+        assert "کامنت تازه: ۳" in text and "دایرکت خودکار: ۲" in text and "از لینک اینستاگرام: ۲" in text and "همه‌ی کانال‌ها" in text
         assert "سلام" not in text and "قیمت" not in text                     # متن پیام مشتری در خلاصه نیست
         assert monitor.digest_due(c, now)
         db.kv_set(c, "digest_last", "2026-11-10")

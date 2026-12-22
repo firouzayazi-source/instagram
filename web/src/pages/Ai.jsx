@@ -329,8 +329,8 @@ function Settings() {
       <section className="card">
         <h2>روشن و خاموش</h2>
         <label className="check"><input type="checkbox" checked={s.brain_enabled} onChange={(e) => set({ brain_enabled: e.target.checked })} /> موتور فهم روشن باشد (رایگان، بدون کلید)</label>
-        <p className="hint muted">دانش مرکزی، فهرست کالای سایت، آدرس، اقساط، ساعت کاری و مقایسه‌ی آیفون‌ها. در تلگرام همیشه فعال است؛ این کلید برای اینستاگرام است. اول این جواب می‌دهد؛ اگر نفهمید، نوبت هوش مصنوعی است (اگر روشن باشد)، وگرنه به شما ارجاع می‌شود.</p>
-        <label className="check"><input type="checkbox" checked={s.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> هوش مصنوعی روشن باشد، برای همه‌ی کانال‌ها (برای سؤال‌هایی که موتور فهم جواب نداد؛ کلید API لازم است)</label>
+        <p className="hint muted">دانش مرکزی، فهرست کالای سایت، آدرس، اقساط، ساعت کاری و مقایسه‌ی آیفون‌ها. در تلگرام همیشه فعال است؛ این کلید برای اینستاگرام است. وقتی هوش مصنوعی خاموش یا در دسترس نیست، همین موتور جواب می‌دهد و چیزی را که نفهمد به شما ارجاع می‌دهد.</p>
+        <label className="check"><input type="checkbox" checked={s.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> هوش مصنوعی روشن باشد، برای همه‌ی کانال‌ها (هسته‌ی مرکزی؛ کلید API لازم است)</label>
         <p className="hint muted">روشن و خاموش هر کانال و تنظیم‌های مخصوص آن (مثل نحوه‌ی جواب به کامنت) در «کانال‌ها» است.</p>
         <label className="check"><input type="checkbox" checked={s.skip_emoji_only} onChange={(e) => set({ skip_emoji_only: e.target.checked })} /> پیام‌هایی که فقط ایموجی‌اند را نادیده بگیرد (بدون هزینه)</label>
       </section>
@@ -338,6 +338,8 @@ function Settings() {
       <section className="card">
         <h2>🧠 مغز مرکزی</h2>
         <label className="check"><input type="checkbox" checked={s.agent_enabled} onChange={(e) => set({ agent_enabled: e.target.checked })} /> فروشنده‌ی هوشمند (فقط Claude): هوش مصنوعی با ابزار جستجوی زنده‌ی کالا، ماشین‌حساب اقساط و اطلاعات فروشگاه</label>
+        <label className="check"><input type="checkbox" checked={s.core_first} onChange={(e) => set({ core_first: e.target.checked })} /> اول هسته‌ی مرکزی جواب بدهد (پیشنهادی)</label>
+        <p className="hint muted">روشن: پیام‌های کوتاه و روشن («آدرس؟»، «قیمت ۱۳ پرو») جواب آماده‌ی فوری می‌گیرند و هر سؤال دیگر را هسته با خواندن گفتگو و داده‌ی زنده کامل جواب می‌دهد. خاموش: هسته فقط وقتی می‌آید که موتور فهم چیزی نفهمید. اگر هسته در دسترس نباشد، موتور فهم خودکار جایش را می‌گیرد. سقف هزینه‌ی ماهانه همیشه برقرار است.</p>
         <p className="hint muted">هر مبلغ و لینکی که در جواب باشد پیش از ارسال با فهرست زنده‌ی کالا و اطلاعات فروشگاه تطبیق داده می‌شود؛ عدد ساختگی یعنی جواب نمی‌رود و گفتگو به شما سپرده می‌شود. برای تلگرام، بله و دایرکت اینستاگرام؛ کامنت‌ها مثل قبل.</p>
         <div className="field">
           <label>مدل سریع (سؤال‌های معمولی)</label>

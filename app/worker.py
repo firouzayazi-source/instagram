@@ -103,12 +103,14 @@ async def handle_event(ig, row, c, extra_texts: list[str] | None = None, store_o
     if row["kind"] == "message" and payload.get("message", {}).get("is_echo"):
         return await handle_echo(c, payload)
     inc = parse_event(row["kind"], payload)
-    if inc is None or not inc.user_id or inc.user_id == config.IG_USER_ID:
+    if inc is None or not inc.user_id:
         return "skipped"
+    if inc.user_id == config.IG_USER_ID:
+        return "ignored"       # نوشته‌ی خود پیج: نه جواب، نه اعلان «کامنت جدید»
     polled = payload.get("_via") == "poll"
     if polled and row["kind"] == "message" and c.execute(
             "SELECT 1 FROM messages WHERE id=?", (_message_id(row["kind"], payload),)).fetchone():
-        return "skipped"   # پیام قدیمی که خوانش دوباره آورده (رویدادش پاک شده بود): نه ثبت دوباره، نه جواب
+        return "ignored"   # بی اعلان: پیام قدیمی که خوانش دوباره آورده (رویدادش پاک شده بود): نه ثبت دوباره، نه جواب
     if polled and row["kind"] == "message" and payload.get("sender", {}).get("username") \
             and not db.conversation_username(c, inc.user_id):
         db.add_message(c, _message_id(row["kind"], payload), inc.user_id, "in", _shown_text(inc),
@@ -302,8 +304,13 @@ async def handle_menu_or_form(ig, row, c, payload, inc: Incoming) -> str | None:
         if res["phone"]:
             c.execute("UPDATE customers SET phone=?, phone_at=? WHERE id=? AND phone=''",
                       (res["phone"], time.time(), crm.cid("ig", inc.user_id)))
-        tg_notify.send(f"📝 فرم «{res['form']}» تازه پر شد.\nپنل ← پاسخ هوشمند ← فرم‌ساز")   # بدون اطلاعات مشتری
+        tg_notify.send(topic="ig", text=f"{_origin(inc)}\n📝 فرم «{res['form']}» تازه پر شد.\nپنل ← پاسخ هوشمند ← فرم‌ساز")   # بدون اطلاعات مشتری
     return "done"
+
+
+def _origin(inc: Incoming) -> str:
+    """خط اول هر خبر مشتری: دقیقاً کجا نوشته."""
+    return "📸 کامنت اینستاگرام" if inc.channel == "comment" else "📸 دایرکت اینستاگرام"
 
 
 def _rule_handoff(c, rule: dict, inc: Incoming, payload: dict, s: dict) -> None:
@@ -315,7 +322,7 @@ def _rule_handoff(c, rule: dict, inc: Incoming, payload: dict, s: dict) -> None:
                inc.text, reason))
     asyncio.create_task(push.notify_all("نیاز به پاسخ شما 🙋", f"{username or inc.user_id}: {inc.text}"[:160], "/#/ai/handoffs"))
     if s["notify_telegram"]:
-        tg_notify.send(f"🙋 {reason}\n📸 اینستاگرام · {'@' + username if username else inc.user_id}\n\n💬 {inc.text[:500]}"
+        tg_notify.send(topic="ig", text=f"{_origin(inc)}\n👤 {'@' + username if username else inc.user_id}\n🙋 {reason}\n\n💬 {inc.text[:500]}"
                        f"\n\n🔗 https://ig.stland.ir/#/customers/ig:{inc.user_id}")
 
 
@@ -338,7 +345,7 @@ async def handle_feedback(ig, row, c, payload, inc: Incoming, s: dict) -> str:
     db.set_human(c, inc.user_id, s["human_pause_minutes"])
     asyncio.create_task(push.notify_all("👎 جواب ربات پسندیده نشد", f"{username or inc.user_id}", "/#/ai/handoffs"))
     if s["notify_telegram"]:
-        tg_notify.send(f"👎 مشتری جواب هوش مصنوعی را نپسندید\n📸 اینستاگرام · {'@' + username if username else inc.user_id}"
+        tg_notify.send(topic="ig", text=f"{_origin(inc)}\n👎 مشتری جواب ربات را نپسندید\n👤 {'@' + username if username else inc.user_id}"
                        f"\n\n🔗 https://ig.stland.ir/#/customers/ig:{inc.user_id}")
     return "done"
 
@@ -447,7 +454,7 @@ async def handle_ai(ig, row, c, payload, inc: Incoming) -> str:
     elif d.reply:
         text = d.reply
         model = (c.execute("SELECT model FROM ai_log WHERE id=?", (d.log_id,)).fetchone() or [""])[0] if d.log_id else ""
-        ask = s["ask_feedback"] and d.action == "reply" and model not in ("", "brain")   # فقط جواب هوش مصنوعی
+        ask = ai.should_ask_feedback(c, s, inc.user_id) and d.action == "reply" and model not in ("", "brain")   # فقط جواب هوش مصنوعی
         if s["order_enabled"] and d.intent == "price" and "💰" in text:      # نتیجه‌ی قیمت با کالای موجود
             text = f"{text}\n\n{orders.cta(len(inc.user_id) + int(time.time() // 3600))}"
         sent = await _send(ig, c, row["id"], None, "dm", payload, inc, text,
@@ -462,8 +469,8 @@ async def handle_ai(ig, row, c, payload, inc: Incoming) -> str:
         body = f"{username or inc.user_id}: {d.handoff_reason or inc.text}"[:160]
         asyncio.create_task(push.notify_all(title, body, "/#/ai/handoffs"))
         if s["notify_telegram"]:
-            tg_notify.send(f"{title}\n📸 اینستاگرام · {'@' + username if username else inc.user_id}"
-                           f" ({'کامنت' if inc.channel == 'comment' else 'دایرکت'})\n\n💬 {inc.text[:500]}"
+            tg_notify.send(topic="ig", text=f"{_origin(inc)}\n{title}\n👤 {'@' + username if username else inc.user_id}"
+                           f"\n\n💬 {inc.text[:500]}"
                            + (f"\n\n📝 {d.handoff_reason}" if d.handoff_reason else "")
                            + f"\n\n🔗 https://ig.stland.ir/#/customers/ig:{inc.user_id}")
     return "done"
@@ -914,8 +921,8 @@ async def _notify(row, status: str) -> None:
     if inc is None:
         return
     who = payload.get("from", {}).get("username") or inc.user_id
-    kind = "کامنت" if inc.channel == "comment" else "دایرکت"
-    title = f"{kind} جدید" + (" (بی‌پاسخ)" if status != "done" else "")
+    kind = "📸 کامنت" if inc.channel == "comment" else "📸 دایرکت"
+    title = f"{kind} اینستاگرام" + (" (بی‌پاسخ)" if status != "done" else "")
     url = "/#/comments" if inc.channel == "comment" else f"/#/messages/{inc.user_id}"
     await push.notify_all(title, f"{who}: {inc.text[:80]}", url)
 

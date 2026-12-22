@@ -173,12 +173,12 @@ def weekly(c, now: float | None = None) -> dict:
 def weekly_text(c, now: float | None = None) -> str:
     w = weekly(c, now)
     f = w["funnel"]
-    out = ["📈 گزارش هفته‌ی اینستاگرام (۷ روز گذشته)",
-           f"💬 کامنت: {fa(f['comments'])} · دایرکت خودکار: {fa(f['auto_dms'])} · دایرکت دریافتی: {fa(f['dm_in'])}"]
+    out = ["📈 گزارش هفته (۷ روز گذشته)",
+           f"📸 اینستاگرام — کامنت: {fa(f['comments'])} · دایرکت خودکار: {fa(f['auto_dms'])} · دایرکت دریافتی: {fa(f['dm_in'])}"]
     if f["tg_entries"] is not None:
-        out.append(f"🤖 ورود به ربات از اینستاگرام: {fa(f['tg_entries'])}")
+        out.append(f"🚪 مشتری تازه‌ی ربات تلگرام از لینک اینستاگرام: {fa(f['tg_entries'])}")
     out.append(f"📞 شماره‌ی تازه: {fa(w['new_leads'])} · تماس گرفته‌شده: {fa(w['called'])} · خرید: {fa(w['bought'])}")
-    out.append(f"🛒 سفارش: {fa(f['orders'])}")
+    out.append(f"🛒 سفارش (همه‌ی کانال‌ها): {fa(f['orders'])}")
     if w["posts"]:
         b = w["posts"][0]
         out.append(f"\n🏆 بهترین پست: «{b['caption'] or 'بی‌کپشن'}» · {fa(b['views'])} بازدید")

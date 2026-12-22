@@ -180,6 +180,66 @@ def store_info(topic: str, question: str = "") -> dict:
     return out
 
 
+def models_overview(max_price: int = 0) -> dict:
+    """همه‌ی مدل‌های موجود با کمترین قیمت، برای راهنمایی خرید («با ۷۰ میلیون چی بگیرم؟»)."""
+    st = catalog_state()
+    if not st["ready"]:
+        return {"ok": False, "error": "فهرست کالای سایت در دسترس نیست؛ قیمت نگو و به همکار بسپار"}
+    low: dict = {}
+    for x in catalog.search({"phone": True, "sort": "cheap", **({"max": int(max_price * 1.05)} if max_price else {})}):
+        if x.get("price"):
+            low.setdefault((x["model"], x["used"]), x)
+    rows = [{"model": catalog.model_name(m), "used": bool(u), "from_price_toman": int(x["price"]),
+             "id": str(x.get("id") or ""), "link": brain_engine._short_link(x)} for (m, u), x in low.items()]
+    out = {"ok": True, "fresh": st["fresh"], "models": rows[-12:] if max_price else rows[:25]}
+    if not rows:
+        out["note"] = "با این بودجه گوشی موجودی نیست؛ ارزان‌ترین موجودی را با max_price=0 ببین یا اقساط را پیشنهاد بده"
+    return out
+
+
+def customer_orders(who: str) -> dict:
+    """سفارش‌های خود همین مشتری (نه کس دیگر). who: «ig:…»، «tg:…» یا «bale:…» که کانال تعیین می‌کند، نه مدل."""
+    from . import orders
+    ch, _, uid = (who or "").partition(":")
+    if ch not in ("ig", "tg", "bale") or not uid:
+        return {"ok": False, "error": "مشتری شناخته نشد؛ به همکار بسپار"}
+    with db.connect() as c:
+        rows = c.execute("SELECT id, product, status, created_at FROM orders WHERE channel=? AND user_id=? "
+                         "ORDER BY created_at DESC LIMIT 5", (ch, uid)).fetchall()
+    if not rows:
+        return {"ok": False, "error": "سفارشی با این حساب ثبت نشده؛ شاید حضوری یا از سایت خریده. شماره‌ی سفارش یا نام را بپرس "
+                                      "و به همکار بسپار"}
+    return {"ok": True, "orders": [{"number": r["id"], "product": r["product"], "status": orders.STATUSES.get(r["status"], r["status"]),
+                                    "days_ago": int((time.time() - r["created_at"]) // 86400)} for r in rows],
+            "note": "زمان رسیدن یا کد رهگیری اینجا نیست؛ حدس نزن و برای آن به همکار بسپار"}
+
+
+def tradein_estimate(model: str, storage: str, battery: int, condition: str) -> dict:
+    """تخمین گوشی مشتری فقط با جدول صاحب فروشگاه (/tradein)؛ بی جدول، عددی نیست."""
+    import tradein
+    st = brain_engine._load_json("settings.json", {})
+    cond = {"clean": 0, "scratched": 1, "broken": 2}.get(condition)
+    key = next(iter(brain_engine.specs.find_models(model or "")), "")
+    digits = "".join(ch for ch in str(storage).translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")) if ch.isdigit())
+    est = tradein.estimate(st.get("tradein") if isinstance(st, dict) else None, key, digits, battery or None, cond)
+    if not est:
+        return {"ok": False, "error": "برای این گوشی تخمین ثبت نشده؛ عدد نگو. مدل، حافظه، سلامت باتری و وضعیت ظاهر را بگیر و به همکار بسپار"}
+    return {"ok": True, "from_toman": est[0], "to_toman": est[1], "note": "تخمین اولیه است؛ حتماً بگو قیمت قطعی بعد از کارشناسی حضوری است"}
+
+
+def site_search(question: str) -> dict:
+    """متن صفحه‌ها و راهنماهای سایت فروشگاه (همان فایل ربات تلگرام)."""
+    import sitepages
+    d = brain_engine._load_json("site_pages.json", {})
+    if isinstance(d, dict) and d.get("items") and sitepages.updated != d.get("updated"):
+        sitepages.set_items(d["items"])
+        sitepages.updated = d.get("updated")
+    hit = sitepages.search(question or "", min_cover=0.5)
+    if not hit:
+        return {"ok": False, "error": "در سایت چیزی درباره‌اش نبود؛ حدس نزن"}
+    return {"ok": True, "title": hit["title"], "text": hit["snippet"], "link": hit["link"]}
+
+
 def apple_specs(query: str) -> dict:
     """مشخصات رسمی هر محصول اپل از دانشنامه‌ی پروژه (tgbot/apple: آیفون، آیپد، مک، اپل‌واچ، ایرپاد…)."""
     import apple_db  # tgbot/apple_db.py (مسیرش را brain_engine افزوده)

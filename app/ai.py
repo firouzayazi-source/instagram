@@ -75,6 +75,7 @@ DEFAULTS = {
     "cta": "",                   # راه خرید، مثلاً «خرید آنلاین از stland.ir یا حضوری در فروشگاه»
     # مغز مرکزی (۵ آذر ۱۴۰۵): فروشنده‌ی هوشمند با ابزار و وارسی داده (app/agent.py)، و بازبینی شبانه (app/review.py)
     "agent_enabled": True,       # برای Claude: ابزار (کالا، اقساط، اطلاعات فروشگاه) و وارسی هر عدد پیش از ارسال
+    "core_first": True,          # هسته‌ی مرکزی (فروشنده‌ی هوشمند) اول جواب می‌دهد؛ موتور آفلاین فقط ساده‌ها و وقتی هسته نیست
     "agent_model": "claude-haiku-5-5",   # مدل سریع برای سؤال‌های معمولی؛ سؤال سخت و دور دوم با «مدل» اصلی
     "night_review": True,        # هر شب ساعت ۳ گفتگوهای روز مرور و پیشنهاد اصلاح برای تأیید در تلگرام
 }
@@ -175,7 +176,7 @@ def save_settings(c, patch: dict) -> dict:
         if k == "history_messages":
             v = min(30, max(0, int(v)))
         if k in ("sales_mode", "send_links", "upsell", "ask_contact", "brain_enabled", "telegram_ai",
-                 "agent_enabled", "night_review"):
+                 "agent_enabled", "night_review", "core_first"):
             v = bool(v)
         if k == "cta":
             v = str(v or "").strip()[:500]
@@ -545,6 +546,37 @@ def note_failure(c, e) -> None:
         pass
 
 
+CORE_FAILS, CORE_ALERT_EVERY = 3, 6 * 3600
+
+
+def core_down(c, e) -> None:
+    """هسته پشت‌سرهم جواب نداد: یک خبر روشن به مالک (نه با هر خطا). تا درست شود، موتور آفلاین جواب می‌دهد."""
+    if is_credit_error(e):
+        return            # خبر خودش را دارد (note_failure)
+    try:
+        now = time.time()
+        st = json.loads(db.kv_get(c, "core_state") or "{}")
+        st["fails"] = st.get("fails", 0) + 1
+        if st["fails"] >= CORE_FAILS and now - st.get("alert_at", 0) >= CORE_ALERT_EVERY:
+            st["alert_at"] = now
+            from . import tg_notify
+            tg_notify.send(f"⚠️ هسته‌ی مرکزی (هوش مصنوعی) جواب نمی‌دهد: {plain_error(e)}\n"
+                           "ربات‌ها از کار نیفتاده‌اند و با موتور آفلاین جواب می‌دهند، ولی جواب‌ها ساده‌تر است.\n"
+                           "پنل ← پاسخ هوشمند ← تنظیمات مغز", to="owner")
+        db.kv_set(c, "core_state", json.dumps(st))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def core_up(c) -> None:
+    try:
+        st = json.loads(db.kv_get(c, "core_state") or "{}")
+        if st.get("fails"):
+            db.kv_set(c, "core_state", json.dumps({**st, "fails": 0}))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _log(c, d: Decision, *, event_id, channel, user_id, username, text, model="", cost=0.0, error=None, is_test=False):
     u = d.usage
     d.log_id = c.execute(
@@ -565,7 +597,8 @@ async def decide(c, *, channel: str, text: str, user_id: str, username: str | No
                  event_id: str | None = None, is_test: bool = False, s: dict | None = None,
                  skip_brain: bool = False, note: str = "", product_hint: str = "", budget: int = 0,
                  trade: bool = False) -> Decision:
-    """channel: comment | dm (اینستاگرام) | telegram. skip_brain برای کانالی که موتور فهم را خودش اجرا کرده."""
+    """channel: comment | dm (اینستاگرام) | telegram. skip_brain برای کانالی که موتور فهم را خودش اجرا کرده.
+    با core_first، هر سه کانال جواب کامل را از فروشنده‌ی هوشمند می‌گیرند و جواب موتور آفلاین فقط پیش‌نویس و پشتیبان است."""
     s = s or settings(c)
     ctx = dict(event_id=event_id, channel=channel, user_id=user_id, username=username, text=text, is_test=is_test)
 
@@ -579,12 +612,12 @@ async def decide(c, *, channel: str, text: str, user_id: str, username: str | No
     if s["skip_emoji_only"] and is_emoji_only(text):
         return _log(c, Decision("skip", skip_reason="emoji"), **ctx)
 
-    # پیام بلند و چندبخشی: موتور آفلاین فقط به یک تکه‌اش جواب می‌داد؛ اگر فروشنده‌ی هوشمند آماده است خودش بخواند.
-    # شکایت و ناراحتی همچنان با موتور آفلاین است (فوری به همکار).
-    long_to_ai = channel == "dm" and s["enabled"] and brain_engine.dialog.is_long(text) and _agent_ready(c, s) \
-        and not brain_engine.brain.mood(text)
+    # هسته آماده است: موتور آفلاین فقط پیام‌های ساده و موقعیت‌های فوری را خودش جواب می‌دهد؛ بقیه پیش‌نویس هسته است
+    core = channel != "comment" and s["enabled"] and _agent_ready(c, s) and \
+        (s["core_first"] or brain_engine.dialog.is_long(text))
+    draft = None
     # لایه‌ی ۱: موتور فهم مشترک با تلگرام (رایگان، فوری، همان دانش ربات تلگرام)
-    if brain_on and brain_engine.available() and not long_to_ai:
+    if brain_on and brain_engine.available():
         r = brain_engine.decide(text, username, product_hint, budget, trade=trade,
                                 log_who=(f"ig:{user_id or username}" if channel in ("dm", "comment") and not is_test else None))
         if r:
@@ -592,8 +625,10 @@ async def decide(c, *, channel: str, text: str, user_id: str, username: str | No
             d = Decision(action, reply=reply, intent=intent, confidence=score, handoff_reason=reason)
             if intent == "price" and channel == "dm":
                 d.cards = brain_engine.cards_for(text, product_hint, budget=budget)
-            return _finish(c, d, s, channel, text, is_test, ctx, model="brain", cost=0.0, check_confidence=False)
-        if not is_test and channel in ("dm", "comment"):      # یک مغز: نفهمیده‌ی اینستاگرام به فهرست مشترک
+            if not core or brain_engine.instant(text, trade, product_hint):
+                return _finish(c, d, s, channel, text, is_test, ctx, model="brain", cost=0.0, check_confidence=False)
+            draft = d
+        if not r and not is_test and channel in ("dm", "comment"):      # یک مغز: نفهمیده‌ی اینستاگرام به فهرست مشترک
             from . import shared_kb
             shared_kb.queue_unmatched(text, channel, username)
         if not s["enabled"] and not is_test:
@@ -604,13 +639,20 @@ async def decide(c, *, channel: str, text: str, user_id: str, username: str | No
                 return _finish(c, d, s, channel, text, is_test, ctx, model="brain", cost=0.0, check_confidence=False)
             return _log(c, Decision("ignore", skip_reason="not_understood"), model="brain", **ctx)
 
+    elif core and skip_brain and brain_engine.available():      # تلگرام و بله: موتور را خودشان دارند؛ اینجا فقط پیش‌نویس هسته
+        r = brain_engine.decide(text, username, product_hint, budget, trade=trade)
+        if r:
+            draft = Decision(r[0], reply=r[1], intent=r[2], confidence=r[3], handoff_reason=r[4])
+
     if s["monthly_budget_usd"] and month_cost(c) >= s["monthly_budget_usd"]:
         return _log(c, Decision("skip", skip_reason="budget"), **ctx)
 
     if channel != "comment" and _agent_ready(c, s):
-        d = await _decide_agent(c, s, channel, text, user_id, username, note, is_test, ctx)
+        d = await _decide_agent(c, s, channel, text, user_id, username, note, is_test, ctx, draft=draft)
         if d is not None:
             return d
+        if draft and channel == "dm":         # هسته در دسترس نبود: مشتری معطل نماند، همان جواب موتور آفلاین
+            return _finish(c, draft, s, channel, text, is_test, ctx, model="brain", cost=0.0, check_confidence=False)
 
     attempts = [(s["provider"], s["model"])]
     if s["fallback_provider"]:
@@ -662,7 +704,7 @@ def _agent_ready(c, s: dict) -> bool:
                 and not (s["monthly_budget_usd"] and month_cost(c) >= s["monthly_budget_usd"]))
 
 
-def _agent_context(c, channel: str, user_id: str) -> str:
+def _agent_context(c, channel: str, user_id: str, note: str = "") -> str:
     """پرونده‌ی کوتاه مشتری و گفتگوی اخیر برای فروشنده: نام، برچسب‌ها، سفارش‌ها، محصول و بودجه‌ی یادشده."""
     from . import memory
     lines = []
@@ -687,7 +729,7 @@ def _agent_context(c, channel: str, user_id: str) -> str:
     except Exception:  # noqa: BLE001
         pass
     hist = []
-    if channel != "dm":     # دایرکت از جدول پیام‌ها می‌آید (build_messages)؛ تلگرام و بله از لاگ همین مغز
+    if channel != "dm" and "گفتگوی اخیر" not in note:     # دایرکت از جدول پیام‌ها می‌آید (build_messages)؛ تلگرام و بله از لاگ همین مغز
         rows = c.execute("SELECT input, reply FROM ai_log WHERE user_id=? AND is_test=0 AND created_at>? "
                          "ORDER BY created_at DESC LIMIT 4", (user_id, time.time() - 86400)).fetchall()[::-1]
         for r in rows:
@@ -703,14 +745,18 @@ def _agent_context(c, channel: str, user_id: str) -> str:
 
 
 async def _decide_agent(c, s: dict, channel: str, text: str, user_id: str, username: str | None, note: str,
-                        is_test: bool, ctx: dict) -> Decision | None:
-    """مسیر فروشنده‌ی هوشمند. None یعنی خطای API پیش آمد و مسیر قدیمی امتحان شود."""
+                        is_test: bool, ctx: dict, draft: Decision | None = None) -> Decision | None:
+    """مسیر فروشنده‌ی هوشمند. None یعنی خطای API پیش آمد و مسیر قدیمی امتحان شود.
+    draft: جواب موتور آفلاین؛ هم به مدل نشان داده می‌شود، هم اگر جواب مدل در وارسی رد شد جایش را می‌گیرد."""
     from . import agent
-    agent.WHO.set(None if is_test else f"{'tg' if channel == 'telegram' else 'ig'}:{user_id or username}")
+    who = str(user_id or username or "")
+    agent.WHO.set(None if is_test or not who else who if ":" in who else f"{'tg' if channel == 'telegram' else 'ig'}:{who}")
     client = get_client("anthropic")
     strong, fast = s["model"] or default_model("anthropic"), s.get("agent_model") or "claude-haiku-5-5"
     content = build_messages(c, s, channel, text, user_id, username, note)[0]["content"]
-    extra = _agent_context(c, channel, user_id)
+    extra = _agent_context(c, channel, user_id, note)
+    if draft and draft.reply:
+        extra += ("\n\n" if extra else "") + f"## پیش‌نویس موتور آفلاین\n{draft.reply[:900]}"
     if extra:
         content = extra + "\n\n" + content
     order = [strong] if (agent.is_hard(text) or fast == strong) else [fast, strong]
@@ -723,8 +769,10 @@ async def _decide_agent(c, s: dict, channel: str, text: str, user_id: str, usern
         except Exception as e:  # noqa: BLE001
             err = f"{mdl}: {plain_error(e)}"
             note_failure(c, e)
+            core_down(c, e)
             r = None
             continue
+        core_up(c)
         used = mdl
         cost += cost_usd(mdl, r["usage"], s)
         probs = agent.verify(r.get("reply", ""), r["trace"]) if r["action"] in ("reply", "handoff") else []
@@ -736,8 +784,9 @@ async def _decide_agent(c, s: dict, channel: str, text: str, user_id: str, usern
         print("agent failed, falling back:", err)
         return None
     label = f"agent:{used}"
-    if probs:
-        d = Decision("handoff", reply=s["handoff_message"], intent="other", confidence=0.0,
+    if probs:       # عدد مدل رد شد: همکار خبردار می‌شود و مشتری جواب آفلاین را (که از خود منبع‌هاست) اگر بود می‌گیرد
+        keep = draft.reply + "\n\n" if draft and draft.action == "reply" else ""
+        d = Decision("handoff", reply=keep + s["handoff_message"], intent="other", confidence=0.0,
                      handoff_reason=("وارسی داده جواب را رد کرد: " + "؛ ".join(probs))[:300], usage=r["usage"])
     else:
         d = Decision(r["action"], reply=r.get("reply", ""), intent=r.get("intent") if r.get("intent") in INTENTS else "other",
@@ -749,12 +798,26 @@ async def _decide_agent(c, s: dict, channel: str, text: str, user_id: str, usern
         if channel == "dm" and d.action == "reply" and d.intent in ("price", "availability") and searches \
                 and s.get("showcase_cards", True):
             d.cards = brain_engine.cards_for(searches[-1])
-    d = _finish(c, d, s, channel, text, is_test, ctx, model=label, cost=cost, note=err)
+    d = _finish(c, d, s, channel, text, is_test, ctx, model=label, cost=cost,
+                note=err)
     try:
         c.execute("UPDATE ai_log SET trace=? WHERE id=?", (agent.short_trace(r["trace"]), d.log_id))
     except Exception:  # noqa: BLE001
         pass
     return d
+
+
+REPLY_MAX = 1800      # دایرکت بلندتر از ۱۰۰۰ نویسه در چند پیام می‌رود (worker._chunks)
+
+
+def fit(text: str, limit: int) -> str:
+    """کوتاه کردن از مرز خط یا جمله؛ جواب نصفه («قیمتش ۹۲ می…») به مشتری نرسد."""
+    t = text or ""
+    if len(t) <= limit:
+        return t
+    cut = t[:limit]
+    at = max(cut.rfind("\n"), cut.rfind(". "), cut.rfind("؟ "), cut.rfind("! "))
+    return (cut[:at + 1] if at > limit // 2 else cut).rstrip()
 
 
 def _finish(c, d: Decision, s: dict, channel: str, text: str, is_test: bool, ctx: dict, *, model: str, cost: float,
@@ -775,7 +838,7 @@ def _finish(c, d: Decision, s: dict, channel: str, text: str, is_test: bool, ctx
             d.public_reply = s["public_ack"][n % len(s["public_ack"])]
     else:
         d.public_reply = ""
-    d.reply, d.public_reply = d.reply[:900], d.public_reply[:150]
+    d.reply, d.public_reply = fit(d.reply, REPLY_MAX), d.public_reply[:150]
     if not is_test:
         for fid in knowledge.matching_faq_ids(c, text):
             c.execute("UPDATE faq SET hits=hits+1 WHERE id=?", (fid,))
@@ -802,6 +865,19 @@ def parse_output(raw: str) -> dict:
     if not isinstance(out, dict):
         raise ValueError("خروجی شیء JSON نیست")
     return out
+
+
+def should_ask_feedback(c, s: dict, user_id: str) -> bool:
+    """«👍 / 👎» زیر جواب هسته فقط یک بار در هر گفتگو (۶ ساعت)، نه زیر هر پیام."""
+    return bool(s["ask_feedback"]) and c.execute(
+        "SELECT COUNT(*) FROM ai_log WHERE user_id=? AND action='reply' AND model LIKE 'agent:%' AND is_test=0 AND created_at>?",
+        (user_id, time.time() - 6 * 3600)).fetchone()[0] <= 1
+
+
+def core_on(c, s: dict | None = None, channel: str = "telegram") -> bool:
+    """آیا همین الان هسته برای این کانال اول جواب می‌دهد؟"""
+    s = s or settings(c)
+    return bool(s["enabled"] and s["core_first"] and _agent_ready(c, s) and s["telegram_ai" if channel == "telegram" else "dm_enabled"])
 
 
 def mark_log(c, log_id: int, status: str, error: str | None = None) -> None:

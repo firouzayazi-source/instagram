@@ -168,10 +168,12 @@ def test_handoff_goes_to_telegram_topic(env, tmp_path, monkeypatch):
     tg.mkdir()
     (tg / "faq.json").write_text("[]")
     monkeypatch.setattr(config, "TG_DATA_DIR", str(tg))
-    assert tg_notify.send("🙋 ارجاع اینستاگرام: @ali قیمت ۱۳ پرو")
+    assert tg_notify.send("📸 دایرکت اینستاگرام\n🙋 @ali قیمت ۱۳ پرو", topic="ig")
+    assert tg_notify.send("🔐 ورود تازه به پنل")         # خبر خود برنامه: هرگز در تاپیک اینستاگرام
     r = subprocess.run([sys.executable, "-u", "-c", NOTIFY], cwd=tg, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr[-1500:]
     d = json.loads(r.stdout.strip().splitlines()[-1])
-    assert d["n"] == 1 and d["topic"] == 55
+    assert d["n"] == 2 and d["topic"] == 55
     assert d["out"][0] == ["topic", -100123, "📸 اینستاگرام"] and d["out"][1][1:3] == [-100123, 55]
+    assert d["out"][2] == ["topic", -100123, "⚙️ سیستم و گزارش‌ها"] and "پنل" in d["out"][3][3]
     assert not list((tg / "notify").glob("*.json"))

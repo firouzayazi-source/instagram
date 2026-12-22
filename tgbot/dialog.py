@@ -211,6 +211,31 @@ def is_long(text):
     return len(brain.tokens(text)) >= LONG_WORDS
 
 
+SIMPLE_WORDS = 5
+_NEEDS_CORE = re.compile(r"چرا|چطور|چجوری|چگونه|فرق|تفاوت|بهتر|پیشنهاد|راهنما|مشاوره|کدوم|کدام|بنظر|به ?نظر|اگه|اگر|ولی|اما|برای (?:چی|کی)|خوبه|خوبن|چطوره|ارزش")
+
+
+def instant(text, a, q, trade=False, multi=(), product=""):
+    """جواب آماده کافی است؟ (قاعده‌ی مشترک هر سه کانال؛ a: خروجی brain.analyze، q: خروجی catalog.parse، multi: match_all)
+    شکایت، پرداخت و احوال‌پرسی همیشه بله (پیگیری سفارش نه: هسته وضعیت سفارش خود مشتری را می‌بیند)؛ خواسته‌ی کوتاه و روشن هم بله؛ بقیه مال هسته‌ی مرکزی."""
+    if brain.mood(text) in ("complaint", "wait") or not a["rest"]:
+        return True
+    it = a["intent"] or {}
+    if situation(text, trade, it.get("id")) in (HUMAN - {"order", "future"}) | {"decline", "restock", "hours"}:
+        return True
+    n = brain.tokens(a["rest"])
+    if len(n) > SIMPLE_WORDS or len(multi) >= 2 or _NEEDS_CORE.search(brain.norm(a["rest"])):
+        return False
+    if product and (follow_text(text, product) or follow_query(text, product, it.get("id")) is not None):
+        return True             # «باتریش چنده؟»، «۲۵۶ ندارید؟»: عدد دقیق از فهرست زنده
+    if it.get("id") not in ("i_price", "i_stock", "i_accessory") and it:
+        return float(a["score"] or 0) >= 1.0
+    if q.get("rest"):
+        return False
+    # «۱۳ پرو چنده»: لیست زنده کامل‌ترین جواب است؛ «چنده؟» تنها باید از گفتگو فهمیده شود
+    return bool(q.get("model") or q.get("variant") or q.get("acc")) or is_general(text)
+
+
 def day_in(text):
     """روزی که مشتری نام برده («جمعه‌ها بازید؟») با شماره‌ی هفته‌ی شمسی، یا None. فردا و امروز را خود کانال حساب می‌کند."""
     t = brain.norm(text)

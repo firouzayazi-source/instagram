@@ -54,6 +54,8 @@ class ThinkIn(BaseModel):
     username: str = ""
     text: str
     test: bool = False
+    first: bool = False               # ربات می‌پرسد «اول تو جواب بده»؛ اگر هسته خاموش است فوراً core_off
+    product: str = ""                 # مدلی که گفتگو درباره‌اش است
     context: list[list[str]] = []     # چند پیام اخیر همین گفتگو در ربات: [["مشتری"|"ربات", متن], …]
 
 
@@ -63,15 +65,18 @@ async def think(body: ThinkIn, request: Request, x_internal_key: str | None = He
     _check(request, x_internal_key)
     if body.channel not in BOT_CHANNELS or not body.text.strip():
         raise HTTPException(422)
-    lines = [f"{'مشتری' if (x[0] if x else '') == 'مشتری' else 'ربات'}: {str(x[1])[:300]}"
-             for x in body.context[-6:] if isinstance(x, list) and len(x) == 2 and str(x[1]).strip()]
+    lines = [f"{'مشتری' if (x[0] if x else '') == 'مشتری' else 'ربات'}: {str(x[1])[:500]}"
+             for x in body.context[-10:] if isinstance(x, list) and len(x) == 2 and str(x[1]).strip()]
     note = ("گفتگوی اخیر همین مشتری در ربات (جواب‌های آماده‌ی خود ربات):\n" + "\n".join(lines)) if lines else ""
     with db.connect() as c:
-        d = await ai.decide(c, channel="telegram", text=body.text.strip()[:2000], user_id=f"{BOT_CHANNELS[body.channel]}:{body.user_id}",
+        if body.first and not ai.core_on(c):
+            return {"action": "skip", "reply": "", "skip_reason": "core_off"}
+        uid = f"{BOT_CHANNELS[body.channel]}:{body.user_id}"
+        d = await ai.decide(c, channel="telegram", product_hint=body.product[:60], text=body.text.strip()[:2000], user_id=uid,
                             username=body.username or None, is_test=body.test, skip_brain=True, note=note)
         if d.log_id and d.action == "reply" and not body.test:
             ai.mark_log(c, d.log_id, "sent")
-        ask = ai.settings(c)["ask_feedback"]
+        ask = ai.should_ask_feedback(c, ai.settings(c), uid)
     return {"action": d.action, "reply": d.reply, "intent": d.intent, "handoff_reason": d.handoff_reason,
             "skip_reason": d.skip_reason, "log_id": d.log_id, "ask_feedback": bool(ask and d.action == "reply")}
 

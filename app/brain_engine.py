@@ -304,6 +304,19 @@ def _render(item: dict, text: str, product: str, name: str):
     return answer, "reply"
 
 
+def instant(text: str, trade: bool = False, product: str = "") -> bool:
+    """پیامی که جواب آماده برایش کافی است و هسته‌ی مرکزی لازم ندارد: احوال‌پرسی، شکایت و موقعیت فوری، یا یک خواسته‌ی
+    کوتاه و روشن («آدرس؟»، «قیمت ۱۳ پرو»). هر چیز بلندتر، چندبخشی یا مبهم مال هسته است."""
+    its = intents()
+    try:
+        text = brain.spell(text, its) or text
+    except Exception:  # noqa: BLE001
+        pass
+    a = brain.analyze(text, its)
+    q = catalog.parse(text) if _catalog_ready() else {}
+    return dialog.instant(text, a, q, trade, brain.match_all(text, its), product)
+
+
 def _installment_reply(text: str, product: str) -> str:
     """قسط ارزان‌ترین موجود همان مدل، با همان فرمول ربات تلگرام؛ '' اگر شرایط کلی را پرسیده یا اقساط خاموش است."""
     from . import facts

@@ -175,19 +175,20 @@ def digest_text(c, now: float | None = None) -> str:
     day = datetime.fromtimestamp(now, TEHRAN)
     start = day.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     st = [json.loads(r[0]) for r in c.execute("SELECT metrics FROM story_stats WHERE posted_at>=?", (start,))]
-    lines = ["📊 خلاصه‌ی امروز اینستاگرام",
+    n_ig, n_all = f["orders_ig"], f["orders"]
+    lines = ["📊 خلاصه‌ی امروز (همه‌ی کانال‌ها)", "", "📸 اینستاگرام",
              f"💬 کامنت تازه: {fa(f['comments'])} · جواب خودکار: {fa(f['auto_public'])} · دایرکت خودکار: {fa(f['auto_dms'])}",
              f"📩 دایرکت دریافتی: {fa(f['dm_in'])} · منتظر جواب: {fa(f['waiting'])}"]
     if f["tg_entries"] is not None:
-        lines.append(f"🤖 ورود به ربات از اینستاگرام: {fa(f['tg_entries'])}")
-    lines.append(f"🛒 سفارش تازه: {fa(f['orders'])}")
+        lines.append(f"🚪 مشتری تازه‌ی ربات تلگرام از لینک اینستاگرام: {fa(f['tg_entries'])}")
     if st:
         views = [m.get("views") or 0 for m in st]
         lines.append(f"📱 استوری امروز: {fa(len(st))} عدد · میانگین ویو {fa(sum(views) / len(views))}")
+    lines += ["", f"🛒 سفارش تازه: {fa(n_all)}" + (f" (اینستاگرام {fa(n_ig)} · تلگرام و بله {fa(n_all - n_ig)})" if n_all else "")]
     if f["send_errors"]:
         lines.append(f"⚠️ ارسال ناموفق: {fa(f['send_errors'])} (پنل ← صندوق)")
     if f["waiting"]:
-        lines.append("\nپیام‌های منتظر را در پنل ← صندوق ببینید.")
+        lines.append("\nدایرکت‌های منتظر را در پنل ← صندوق ببینید.")
     return "\n".join(lines)
 
 
