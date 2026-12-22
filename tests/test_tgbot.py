@@ -774,3 +774,20 @@ print('OK')
 """ % str(TG)
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0 and "OK" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
+
+
+def test_product_search_survives_owner_made_price_answer(tmp_path):
+    """صاحب فروشگاه برای «قیمت» جواب خودش را ساخته و نیت پیش‌فرض i_price کاشته نشده: «xs» و «زیر ۸۰» باز هم جستجوی کالاست
+    (۱ دی ۱۴۰۵: روی سرور همه‌ی این پیام‌ها «متوجه نشدم» می‌گرفتند)."""
+    import json
+    code = ("import os,sys,json; os.environ.setdefault('BOT_TOKEN','0:x'); os.environ.setdefault('ADMIN_ID','1');"
+            f"sys.path.insert(0,{str(TG)!r}); import bot as B;"
+            "D=[{**d,'enabled':True,'_seed':B._seed_snapshot(d)} for d in B.DEFAULT_INTENTS if d['id']!='i_price'];"
+            "D.append({'id':'b1','keys':['قیمت','لیست قیمت'],'answer':'لیست قیمت امروز','enabled':True,'hits':1});"
+            "json.dump(D,open('own.json','w'),ensure_ascii=False); sys.stdout.flush(); os._exit(0)")
+    subprocess.run([sys.executable, "-c", code], cwd=tmp_path, check=True, timeout=60)
+    msgs = ["xs", "لیست", "13 نرمال", "زیر 80", "سفید", "هفت پلاس", "آیفون ۱۳ دارید", "۱۴ پرو مکس"]
+    (tmp_path / "q.json").write_text(json.dumps([[m, 1] for m in msgs], ensure_ascii=False), encoding="utf-8")
+    r = subprocess.run([sys.executable, "tools/answer_check.py", "scan", str(tmp_path / "q.json"), "--faq", str(tmp_path / "own.json")],
+                       cwd=TG, capture_output=True, text=True, timeout=60)
+    assert f"{len(msgs)}/{len(msgs)}" in r.stdout and "catalog" in r.stdout, r.stdout + r.stderr[-1500:]

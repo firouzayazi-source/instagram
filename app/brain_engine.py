@@ -34,7 +34,7 @@ SITE = "https://stland.ir"
 INACTIVE_BRANDS = ("آیپد", "مک‌بوک", "اپل‌واچ", "ایرپاد")
 MAX_ITEMS = 3
 # همان الگوهای ربات تلگرام (tgbot/bot.py)
-LIST_RX = re.compile(r"(?:^|\s)(?:لیست|لیستتون|لیستو|لیستش)(?:\s|$)|چی\s*(?:دارید|دارین|داری)|"
+LIST_RX = re.compile(r"(?:^|\s)(?:لیست|لیستتون|لیستو|لیستش)(?:\s|$)|همین (?:دو|سه|چند) ?تا.*دار|چی\s*(?:دارید|دارین|داری)|"
                      r"چه\s*(?:گوشی|مدل|محصول|کالا|ایفون)\S*\s*(?:دارید|دارین|موجود)|"
                      r"موجودی(?:ا|ها)?(?:تون|تان)|محصولات(?:تون)?|کالاها(?:تون)?")
 HAVE_RX = re.compile(r"(?<!\S)(?:دارید|دارین|داری|دارن|هست|هستش|موجود\S*|قیمت\S*|چند|چنده|چقدر\S*|چقد|"
@@ -386,16 +386,18 @@ def decide(text: str, username: str | None = None, product_hint: str = "", budge
 
     by_id = {x.get("id"): x for x in its}
     custom = dialog.is_custom(a["intent"])      # چیزی که یاد گرفته شده بر راهنمای خودکار مقدم است
-    gname, gtext = ("", "") if custom else advice.guide(raw)
+    gname, gtext = ("", "") if custom else advice.guide(raw, text)
     if gname in advice.REPAIR:                 # راهنمایی فوری، و همکار هم خبردار می‌شود
         return "handoff", _join(lead, gtext, advice.HANDOVER), "support", 1.0, f"مشکل فنی گوشی: {text[:120]}"
     if gname:
         extra = _render(by_id["i_genuine"], text, a["product"], name)[0] if gname == "check" and by_id.get("i_genuine") else ""
         return "reply", _join(lead, gtext, extra), "support", 1.0, ""
-    many = _many(raw, its, a["product"], by_id, name) if mood != "issue" else None
+    sit = "" if custom else dialog.situation(text, trade, (a["intent"] or {}).get("id"))       # «واریز کردم»، «سفارشم کجاست»، «گرونه»: پیش از هر جستجوی کالا
+    own = custom or sit in dialog.HUMAN | {"human"}         # یادگرفته یا کار آدم: پیشنهاد خودکار جلویش را نگیرد
+    many = _many(raw, its, a["product"], by_id, name) if mood != "issue" and not own else None
     if many:
         return many[0], _join(lead, many[1]), "price", 1.0, ("پیام چندسؤالی: " + text[:120]) if many[0] == "handoff" else ""
-    if mood != "issue" and _catalog_ready() and not custom:
+    if mood != "issue" and _catalog_ready() and not own:
         tip = dialog.about_it(text, a["product"]) if hinted else ""
         if not tip and advice.wants_worth(text):
             tip = advice.worth(text, a["product"])
@@ -403,7 +405,6 @@ def decide(text: str, username: str | None = None, product_hint: str = "", budge
             tip = advice.recommend(text, budget)[0]
         if tip:
             return "reply", _join(lead, tip), "price", 1.0, ""
-    sit = dialog.situation(text, trade, (a["intent"] or {}).get("id"))       # «واریز کردم»، «سفارشم کجاست»، «گرونه»: پیش از هر جستجوی کالا
     if sit in dialog.HUMAN:
         body = dialog.LEADS[sit] if sit != "visit" else _join(dialog.LEADS[sit], _hours_text(text) if dialog.day_in(text) else "")
         return "handoff", _join(lead, body), "purchase" if sit in ("paid", "visit") else "support" if sit == "order" else "other", \

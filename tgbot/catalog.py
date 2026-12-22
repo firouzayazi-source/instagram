@@ -173,6 +173,7 @@ COLORS = {
     # نام‌های سایتی رنگ‌ها که مشتری‌ها فارسی می‌نویسند (۶ آذر ۱۴۰۵)
     "دزرت": ("desert",), "صحرایی": ("desert",), "گرافیت": ("graphite",), "اسپیس": ("space",),
     "سیرا": ("sierra",), "اولترامارین": ("ultramarine",), "تیل": ("teal",), "لاوندر": ("lavender",),
+    "سیلور": ("silver", "white"), "بلک": ("black", "midnight", "graphite", "space"), "گری": ("gray", "grey", "graphite", "space"),
     "میدنایت": ("midnight",), "استارلایت": ("starlight",), "پسیفیک": ("pacific",), "الپاین": ("alpine",),
 }
 for _en in ("black", "white", "silver", "gold", "blue", "green", "red", "pink", "purple",
@@ -194,7 +195,7 @@ ACCESSORY = {
     "شارژر": ("شارژر", "اداپتور", "ادابتور", "کلگی", "شارژ", "adapter", "charger"),
     "کابل": ("کابل", "سیم", "cable"),
     "محافظ صفحه": ("محافظ", "گلس", "گلاس", "glass", "برچسب"),
-    "قاب": ("قاب", "کاور", "case", "کیس"),
+    "قاب": ("قاب", "کاور", "گارد", "case", "کیس"),
     "هندزفری": ("هندزفری", "هدفون", "هدست", "headphone"),
     "پاوربانک": ("پاوربانک", "powerbank"),
     "لوازم جانبی": ("جانبی", "اکسسوری", "لوازم"),
@@ -254,7 +255,8 @@ _NAMED_WORDS = {"ایکس", "اس", "ار", "ای", "x", "xs", "xr", "se", "2020
 
 def parse(text, product="", alias=None):
     """جستجوی مشتری → فیلترها. alias(کلمه‌های ناشناخته) → فیلتر یادگرفته یا None."""
-    text = re.sub(r"(?i)(iphone|ایفون|آیفون)(?=\d)", r"\1 ", text or "")        # «iphone13» = «iphone 13»
+    text = re.sub(r"(گارد|قاب|گلس|کاور)(?=(?:آ|ا)یفون)", r"\1 ", text or "")     # «گاردایفون ۷»
+    text = re.sub(r"(?i)(iphone|ایفون|آیفون)(?=\d)", r"\1 ", text)        # «iphone13» = «iphone 13»
     text = re.sub(r"(?i)(\d)\s*(gb|tb)\b", lambda m: m.group(1) + (" گیگ" if m.group(2).lower() == "gb" else " ترا"), text)
     t = " " + brain.norm(text).replace("ارزون ترین", "ارزونترین").replace("گرون ترین", "گرونترین") \
         .replace("ارزان ترین", "ارزانترین").replace("دست دوم", "دستدوم").replace("دسته دوم", "دستدوم") \
@@ -367,7 +369,11 @@ def search(q, family=False):
         out.append(x)
     if "acc" in q and "model" in q:   # «گلس ۱۳» — اول آن‌هایی که نامشان مدل را دارد
         num = q["model"].split()[0]
-        out = [x for x in out if re.search(rf"(?<!\d){num}(?!\d)", brain.norm(x["name"]))] or out
+        same = [x for x in out if re.search(rf"(?<!\d){num}(?!\d)", brain.norm(x["name"]))]
+        if same or q["acc"] not in ("قاب", "محافظ صفحه"):
+            out = same or out
+        else:                         # قاب و گلس به مدل بستگی دارد: قاب ۱۳ برای ۷ جواب نیست؛ بی‌مدل‌ها می‌مانند
+            out = [x for x in out if not re.search(r"(?<!\d)(?:[6-9]|1\d)(?!\d)", brain.norm(x["name"]))]
     if q.get("sort") == "dear":
         out.sort(key=lambda x: -x["price"])
     elif q.get("sort") == "cheap" or not q.get("model"):
@@ -382,7 +388,7 @@ TRADE_RX = re.compile(r"بر ?می ?دار(?:ید|ین|ی)\b|میخرید|می ?
                       r"روش (?:ب[ذز]ارم|می[ذز]ارم)|ب[ذز]ارم رو(?:ی|ش)|قیمت ?گذاری|امانی|عوض کنم|معاوضه|تعویض با|"
                       r"بفروشم|ارتقا (?:بدم|بدید|بدین)|رو بردارین|رو بردارید")
 # کلمه‌هایی که کنار «فقط اسم مدل» معنا عوض نمی‌کنند («من ۱۳ می‌خوام»، «مدل ۱۳ پرومکس»، «رییس ۱۷ پرو»)
-_BARE_OK = {"می", "خوام", "میخوام", "میخواستم", "من", "مدل", "رییس", "داداش", "ببخشید", "یه", "یک", "سلام", "لطفا",
+_BARE_OK = {"می", "خوام", "میخوام", "میخواستم", "من", "مدل", "رییس", "داداش", "شش", "هفت", "هشت", "قطعا", "فقط", "گوشی", "چی", "بله", "نه", "ممنون", "مرسی", "الان", "دارین", "میخام", "ببخشید", "یه", "یک", "سلام", "لطفا",
             "اقا", "اک", "آک", "کارکرده", "نو", "عزیز", "بزرگوار"}
 # نیت‌هایی که اگر محکم خوردند، مدلِ داخل پیام دلیل جستجوی کالا نیست («اقساط ۱۳ پرو»، «۱۳ با ۱۴ چه فرقی داره»)
 STRONG_OTHER = {"i_install", "i_tradein", "i_compare", "i_specs", "i_appleid", "i_other", "i_android", "i_human",
@@ -476,7 +482,8 @@ def describe(q):
     if q.get("model") and not q.get("acc"): bits.append(model_name(q["model"]))
     elif q.get("variant"): bits.append("آیفون " + {"pro max": "پرو مکس", "pro": "پرو", "plus": "پلاس",
                                                     "mini": "مینی"}[q["variant"]])
-    elif q.get("acc"): bits.append(q["acc"])
+    elif q.get("acc"):
+        bits.append(q["acc"] + (f" {model_name(q['model'])}" if q.get("model") and q["acc"] in ("قاب", "محافظ صفحه") else ""))
     elif q.get("phone"): bits.append("آیفون")
     if q.get("storage"): bits.append("۱ ترابایت" if q["storage"] == "ترا" else fa(q["storage"]) + " گیگ")
     if q.get("color"): bits.append(q["color"][0])

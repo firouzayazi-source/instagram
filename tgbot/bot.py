@@ -2417,6 +2417,14 @@ def shared_push_faq():
 
 def faq_item(fid): return next((x for x in faq if x.get("id")==fid),None)
 
+def price_item():
+    """نیت جستجوی قیمت و موجودی. اگر صاحب فروشگاه برای «قیمت» سؤال آماده‌ی خودش را ساخته باشد، نیت پیش‌فرض کاشته
+    نمی‌شود (seed_intents)؛ جستجوی کالا نباید با آن خاموش شود («xs»، «زیر ۸۰»، «لیست» روی سرور بی‌جواب می‌ماند، ۱ دی ۱۴۰۵)."""
+    it=faq_item("i_price")
+    if it: return it
+    d=next(x for x in DEFAULT_INTENTS if x["id"]=="i_price")
+    return {**d,"enabled":True,"suggest":[i for i in d.get("suggest",[]) if faq_item(i)]}
+
 def strip_button_links(text,key):
     """هر لینکی که دکمه شده از متن پنهان می‌شود — دکمه جای لینک آبی را
     گرفته و نگه داشتن هر دو فقط شلوغی است. غیرمخرب: متن اصلی می‌ماند."""
@@ -5894,7 +5902,7 @@ QUICK_INTENTS = ["i_price","i_install","i_advisor","i_human"]   # زیر سلا�
 # می‌شود؛ هر فیلدی که خودش نوشته دست‌نخورده می‌ماند. در کلیدواژه‌ها و
 # جمله‌های نمونه، فقط موردهای تازه اضافه می‌شوند — چیزی که ادمین پاک کرده
 # برنمی‌گردد. نیتی که ادمین حذف کرده هم دوباره ساخته نمی‌شود.
-SEED_VERSION = 18
+SEED_VERSION = 19
 
 # ── گسترش معنایی نیت‌ها (۲۷ آبان ۱۴۰۵): همان موضوع با کلمه‌های دیگر («چند میگیرین» = قیمت، «کم کم بدم» = اقساط).
 # فقط کلیدواژه و جمله‌ی نمونه؛ متن جواب‌ها دست نمی‌خورد. با SEED_VERSION تازه به faq.json سرور هم می‌رسد.
@@ -5934,6 +5942,7 @@ INTENT_EXTRA = {
 }
 # ۶ آذر ۱۴۰۵: دیکشنری تخصصی آیفون و موضوع‌های «اطلاعات کسب‌وکار» (جدا، تا با موردهای بالا جمع شود نه جایشان را بگیرد)
 INTENT_EXTRA_2 = {
+    "i_products": {"keys": ["فروش هم دارید", "فروش هم دارین", "فروش دارید"], "examples": ["شما فروش هم دارید"]},
     "i_condition": {"keys": ["اوپن باکس", "اپن باکس", "open box", "openbox", "کارتن باز", "جعبه باز"],
                     "examples": ["گوشی جعبه باز هم دارین", "اپن باکس چی دارید"]},
     "i_genuine": {"keys": ["ریفربیش", "رفربیش", "ریفر", "refurbished", "refurbish", "ترو تون", "تروتون", "true tone",
@@ -5960,7 +5969,7 @@ INTENT_EXTRA_2 = {
     "i_owner": {"keys": ["رییس کیه", "رئیس کیه", "رییستون", "صاحب مغازه"]},
     "i_notify": {"keys": ["بهم خبر بدید", "خبر بدید", "موجود شد خبر", "خبرش بدی", "خبرش بدید", "خبرش کنید"], "examples": ["هر وقت موجود شد بهم خبر بدید"]},
     "i_about": {"keys": ["معتبر", "معتبرید", "معتبرین", "معتبر هستید", "اعتماد کنم", "قابل اعتماد", "شما کیه", "شماها کی هستین", "شما کجایی هستین"], "examples": ["شما چه فروشگاهی هستید"]},
-    "i_order": {"keys": ["چطوری میشه خرید", "چجوری میشه خرید", "چطور میشه خرید", "مراحل خرید", "چطوری سفارش"],
+    "i_order": {"keys": ["خریدارم", "چطوری میشه خرید", "چجوری میشه خرید", "چطور میشه خرید", "مراحل خرید", "چطوری سفارش"],
                 "examples": ["چجوری میتونم ازتون خرید کنم", "مراحل خریدش چیه", "چطوری میتونم سفارش بدم"]},
 }
 for _it in DEFAULT_INTENTS:
@@ -7518,7 +7527,7 @@ async def _send_html(msg,html,rows=None):
                          disable_web_page_preview=True)
 
 # «لیست»، «چی دارید؟»، «موجودیاتون» — لیست کالای امروز از سایت
-LIST_RX = re.compile(r"(?:^|\s)(?:لیست|لیستتون|لیستو|لیستش)(?:\s|$)|چی\s*(?:دارید|دارین|داری)|"
+LIST_RX = re.compile(r"(?:^|\s)(?:لیست|لیستتون|لیستو|لیستش)(?:\s|$)|همین (?:دو|سه|چند) ?تا.*دار|چی\s*(?:دارید|دارین|داری)|"
                      r"چه\s*(?:گوشی|مدل|محصول|کالا|ایفون)\S*\s*(?:دارید|دارین|موجود)|"
                      r"موجودی(?:ا|ها)?(?:تون|تان)|محصولات(?:تون)?|کالاها(?:تون)?")
 
@@ -8130,7 +8139,7 @@ async def _dialog_reply(update,ctx,msg,user,text,a,lead,mood,prod,c,dry):
     uid=user.id
     raw=msg.text if isinstance(getattr(msg,"text",None),str) and msg.text else text
     custom=dialog.is_custom(a["intent"])       # چیزی که یاد گرفته شده بر راهنمای خودکار مقدم است
-    gname,gtext=("","") if custom else advice.guide(raw)
+    gname,gtext=("","") if custom else advice.guide(raw,text)
     if gname:
         await _typing(ctx.bot,msg.chat_id)
         fix=gname in advice.REPAIR
@@ -8139,8 +8148,10 @@ async def _dialog_reply(update,ctx,msg,user,text,a,lead,mood,prod,c,dry):
             await run_intent(msg,faq_item("i_genuine"),user,ctx.bot,dry=dry,text=text,product=a["product"] or prod)
         if fix and not dry: await forward_to_admin(update,ctx,ack=False,count=False)
         return True
+    sit="" if custom else dialog.situation(text,c.get("intent")=="i_tradein" and time.time()-c.get("ts",0)<CTX_TTL,(a["intent"] or {}).get("id"))
+    custom=custom or sit in dialog.HUMAN|{"human"}     # کار آدم است: پیشنهاد خودکار جلویش را نگیرد
     if mood!="issue" and catalog.fresh():
-        if await _many_reply(update,ctx,msg,user,raw,a,lead,prod,dry): return True
+        if not custom and await _many_reply(update,ctx,msg,user,raw,a,lead,prod,dry): return True
         tip,xs=(dialog.about_it(text,prod) if prod and not dialog.own_model(text) else ""),[]
         if tip or custom: pass
         elif advice.wants_worth(text): tip=advice.worth(text,a["product"] or prod)
@@ -8154,7 +8165,6 @@ async def _dialog_reply(update,ctx,msg,user,text,a,lead,mood,prod,c,dry):
                             "product":specs.name_of(m) if m else (catalog.model_name(xs[0]["model"]) if len(xs)==1 else prod)}
             if xs and not dry: _bg(record_event(uid,"ai:i_advisor"),"ev advice")
             return True
-    sit=dialog.situation(text,c.get("intent")=="i_tradein" and time.time()-c.get("ts",0)<CTX_TTL,(a["intent"] or {}).get("id"))
     if sit in dialog.HUMAN:
         day=dialog.day_line(text,workhours.get("schedule",{}),str(jdatetime.datetime.fromgregorian(
             datetime=datetime.now(IRAN_TZ)).weekday())) if sit=="visit" and workhours.get("enabled",True) else ""
@@ -8171,13 +8181,13 @@ async def _dialog_reply(update,ctx,msg,user,text,a,lead,mood,prod,c,dry):
     if sit=="restock" and catalog.fresh():             # همین حالا موجود است؟ اول همان را نشان بده
         q=catalog.parse(text,own)
         if q.get("model"): own=catalog.model_name(q["model"])
-        if q.get("model") and catalog.search(q) and faq_item("i_price"):
-            await run_intent(msg,faq_item("i_price"),user,ctx.bot,lead=lead,dry=dry,text=text,product=own)
+        if q.get("model") and catalog.search(q):
+            await run_intent(msg,price_item(),user,ctx.bot,lead=lead,dry=dry,text=text,product=own)
             return True
     it=faq_item(dialog.INTENT.get(sit,""))
     if it and it.get("enabled",True):
         await _typing(ctx.bot,msg.chat_id)
-        if (it.get("action") or "")=="human":
+        if (it.get("action") or "")=="human" and sit!="human":
             # «گرونه»: همکار خبردار می‌شود ولی ربات ساکت نمی‌شود (run_intent یک ساعت ساکتش می‌کرد) تا سؤال بعدی بی‌جواب نماند
             await msg.reply_text(_join(lead,brain.fill(brain.pick_variant(it.get("answer",""),product=own),name="",
                 product=canon_product(own),shop=SHOP_NAME,status="",hours="")) or "🙏",reply_markup=main_menu())
@@ -8185,6 +8195,7 @@ async def _dialog_reply(update,ctx,msg,user,text,a,lead,mood,prod,c,dry):
             if not dry: await forward_to_admin(update,ctx,ack=False,count=False)
             return True
         await run_intent(msg,it,user,ctx.bot,lead=lead,dry=dry,text=text,product=own)
+        if sit=="human" and not dry: await forward_to_admin(update,ctx,ack=False,count=False)
         return True
     if mood=="issue" or not prod or not catalog.fresh(): return False
     x=dialog.installment_item(text,prod) if inst_cfg() and not dialog.own_model(text) else None
@@ -8337,7 +8348,7 @@ async def assistant_reply(update,ctx,text,user,dry=False):
                 st["page"]+=1; st["ts"]=now
                 await _cat_send(msg,catalog.view_results(res,st["q"],st["page"],_cat_foot(),st["title"]))
                 return True
-        pit=faq_item("i_price"); q=catalog.parse(text,a["product"])
+        pit=price_item(); q=catalog.parse(text,a["product"])
         # «۲۵۶ ندارید؟»، «ارزون‌ترینش»: ادامه‌ی همان مدل گفتگو
         fq=dialog.follow_query(text,ctx_prod,(a["intent"] or {}).get("id"))
         if pit and fq is not None:
