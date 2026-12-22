@@ -12,7 +12,7 @@ TG = Path(__file__).resolve().parent.parent / "tgbot"
 dialog = brain_engine.dialog
 
 
-@pytest.mark.parametrize("name", ["dialogs.tsv", "dialogs_heldout.tsv", "dialogs_heldout2.tsv"])
+@pytest.mark.parametrize("name", ["dialogs.tsv", "dialogs_heldout.tsv", "dialogs_heldout2.tsv", "dialogs_heldout3.tsv"])
 def test_no_irrelevant_answer_in_dialogs(name):
     r = subprocess.run([sys.executable, "tools/dialog_check.py", f"tests/{name}"], cwd=TG, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]

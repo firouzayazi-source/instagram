@@ -122,6 +122,7 @@ async def main():
         if c.get("dym"): return "dym"
         if "unk" in c and route.get(uid) in (None, "human"): return "unknown"   # نفهمید و به همکار سپرد
         if uid in route: return route[uid]
+        if c.get("intent"): return c["intent"]          # جواب advice.py و dialog.py (بی run_intent)
         return "smalltalk" if ok and m.replies else "unknown"
 
     ok_routes = lambda r: r not in ("unknown", "human", "dym", "timeout") and not r.startswith("error")

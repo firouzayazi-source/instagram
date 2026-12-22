@@ -22,6 +22,7 @@ if str(TG_DIR) not in sys.path:
     sys.path.insert(0, str(TG_DIR))
 
 import apple_db  # noqa: E402  (tgbot/apple_db.py: دانشنامه‌ی محصولات اپل)
+import advice  # noqa: E402  (tgbot/advice.py: راهنمای آفلاین خرید و مشکل‌ها)
 import appleid  # noqa: E402  (tgbot/appleid.py)
 import brain  # noqa: E402  (tgbot/brain.py)
 import catalog  # noqa: E402  (tgbot/catalog.py)
@@ -304,6 +305,29 @@ def _render(item: dict, text: str, product: str, name: str):
     return answer, "reply"
 
 
+def _many(text: str, its: list, product: str, by_id: dict, name: str) -> tuple[str, str] | None:
+    """پیام چندسؤالی: هر بخش جواب خودش را می‌گیرد (قیمت، قسط، باتری، گارانتی…)."""
+    from . import facts
+    ps = dialog.parts(text, its, product) if _catalog_ready() else []
+    if not ps:
+        return None
+    own = next(iter(specs.find_models(text)), None)
+    prod = specs.name_of(own) if own else product
+    out, act = [], "reply"
+    for kind, clause, val in ps:
+        if kind == "fact":
+            body = val
+        elif kind == "inst":
+            cfg = facts.installment_cfg()
+            body = _plain(catalog.installment_html(val, cfg)) if cfg else _section("3")
+        else:
+            body, k = _render(val, clause, prod, name)
+            act = "handoff" if k == "handoff" else act
+        if body and body not in out:
+            out.append(body)
+    return (act, "\n\n".join(out)) if len(out) >= 2 else None
+
+
 def instant(text: str, trade: bool = False, product: str = "") -> bool:
     """پیامی که جواب آماده برایش کافی است و هسته‌ی مرکزی لازم ندارد: احوال‌پرسی، شکایت و موقعیت فوری، یا یک خواسته‌ی
     کوتاه و روشن («آدرس؟»، «قیمت ۱۳ پرو»). هر چیز بلندتر، چندبخشی یا مبهم مال هسته است."""
@@ -326,19 +350,21 @@ def _installment_reply(text: str, product: str) -> str:
 
 
 def decide(text: str, username: str | None = None, product_hint: str = "", budget: int = 0, log_who: str | None = None,
-           trade: bool = False):
+           trade: bool = False, prev: str = ""):
     """تصمیم موتور فهم: (action، reply، intent، score، handoff_reason) یا None اگر محکم نفهمید.
     product_hint: محصولِ پست، استوری یا پیام‌های قبلی (وقتی خود پیام مدل را نگفته).
+    prev: مدلی که پیش از این پیام حرفش بود («با ۱۴ پرو چه فرقی داره؟»).
     trade: پیام‌های قبلی همین مشتری درباره‌ی معاوضه‌ی گوشی خودش بوده."""
     its = intents()
     if not its:
         return None
+    raw = text
     name = ""   # نام کوچک اینستاگرام در دسترس نیست؛ نام کاربری را در سلام نمی‌آوریم
     try:        # فینگلیش و غلط تایپی، همان که ربات تلگرام می‌فهمد
         text = brain.spell(text, its) or text
     except Exception:  # noqa: BLE001
         pass
-    text = dialog.expand(text)
+    text = dialog.with_prev(dialog.expand(text), prev)
     if product_hint and dialog.is_general(text):      # «ارزون‌ترین گوشی چنده» بعد از «۱۳ پرو»: همه‌ی گوشی‌ها
         product_hint = ""
     a = brain.analyze(text, its)
@@ -351,7 +377,7 @@ def decide(text: str, username: str | None = None, product_hint: str = "", budge
     if "tired" in tags:
         lead = _join(lead, brain.say("tired"))
 
-    mood = brain.mood(text)
+    mood = brain.mood(raw) or brain.mood(text)      # تصحیح غلط تایپی گاهی «نمیداره» را عوض می‌کند
     if mood in ("complaint", "wait"):
         reason = "شکایت مشتری" if mood == "complaint" else "مشتری منتظر جواب است و پیگیری می‌کند"
         return "handoff", _join(lead, random.choice(brain.MOOD_LEADS[mood])), "complaint", 1.0, f"{reason}: {text[:120]}"
@@ -359,6 +385,24 @@ def decide(text: str, username: str | None = None, product_hint: str = "", budge
         lead = _join(lead, random.choice(brain.MOOD_LEADS["issue"]))
 
     by_id = {x.get("id"): x for x in its}
+    custom = dialog.is_custom(a["intent"])      # چیزی که یاد گرفته شده بر راهنمای خودکار مقدم است
+    gname, gtext = ("", "") if custom else advice.guide(raw)
+    if gname in advice.REPAIR:                 # راهنمایی فوری، و همکار هم خبردار می‌شود
+        return "handoff", _join(lead, gtext, advice.HANDOVER), "support", 1.0, f"مشکل فنی گوشی: {text[:120]}"
+    if gname:
+        extra = _render(by_id["i_genuine"], text, a["product"], name)[0] if gname == "check" and by_id.get("i_genuine") else ""
+        return "reply", _join(lead, gtext, extra), "support", 1.0, ""
+    many = _many(raw, its, a["product"], by_id, name) if mood != "issue" else None
+    if many:
+        return many[0], _join(lead, many[1]), "price", 1.0, ("پیام چندسؤالی: " + text[:120]) if many[0] == "handoff" else ""
+    if mood != "issue" and _catalog_ready() and not custom:
+        tip = dialog.about_it(text, a["product"]) if hinted else ""
+        if not tip and advice.wants_worth(text):
+            tip = advice.worth(text, a["product"])
+        elif not tip and advice.wants_advice(text):
+            tip = advice.recommend(text, budget)[0]
+        if tip:
+            return "reply", _join(lead, tip), "price", 1.0, ""
     sit = dialog.situation(text, trade, (a["intent"] or {}).get("id"))       # «واریز کردم»، «سفارشم کجاست»، «گرونه»: پیش از هر جستجوی کالا
     if sit in dialog.HUMAN:
         body = dialog.LEADS[sit] if sit != "visit" else _join(dialog.LEADS[sit], _hours_text(text) if dialog.day_in(text) else "")
@@ -366,7 +410,7 @@ def decide(text: str, username: str | None = None, product_hint: str = "", budge
             1.0, f"{dialog.REASONS[sit]}: {text[:120]}"
     if sit == "decline":
         return "reply", _join(lead, brain.say("no")), "thanks", 1.0, ""
-    if sit == "advise":                        # مشاوره‌ی گام‌به‌گام دکمه می‌خواهد؛ در دایرکت با فروشنده‌ی هوشمند یا همکار
+    if sit == "advise":                        # پیشنهادی از موجودی در نیامد. مشاوره‌ی گام‌به‌گام دکمه می‌خواهد؛ در دایرکت با فروشنده‌ی هوشمند یا همکار
         return None
     if sit == "restock":                       # همین حالا موجود است؟ اول همان را بگو
         q = catalog.parse(text, a["product"]) if _catalog_ready() else {}

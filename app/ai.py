@@ -596,7 +596,7 @@ def _log(c, d: Decision, *, event_id, channel, user_id, username, text, model=""
 async def decide(c, *, channel: str, text: str, user_id: str, username: str | None = None,
                  event_id: str | None = None, is_test: bool = False, s: dict | None = None,
                  skip_brain: bool = False, note: str = "", product_hint: str = "", budget: int = 0,
-                 trade: bool = False) -> Decision:
+                 trade: bool = False, prev: str = "") -> Decision:
     """channel: comment | dm (اینستاگرام) | telegram. skip_brain برای کانالی که موتور فهم را خودش اجرا کرده.
     با core_first، هر سه کانال جواب کامل را از فروشنده‌ی هوشمند می‌گیرند و جواب موتور آفلاین فقط پیش‌نویس و پشتیبان است."""
     s = s or settings(c)
@@ -618,7 +618,7 @@ async def decide(c, *, channel: str, text: str, user_id: str, username: str | No
     draft = None
     # لایه‌ی ۱: موتور فهم مشترک با تلگرام (رایگان، فوری، همان دانش ربات تلگرام)
     if brain_on and brain_engine.available():
-        r = brain_engine.decide(text, username, product_hint, budget, trade=trade,
+        r = brain_engine.decide(text, username, product_hint, budget, trade=trade, prev=prev,
                                 log_who=(f"ig:{user_id or username}" if channel in ("dm", "comment") and not is_test else None))
         if r:
             action, reply, intent, score, reason = r
@@ -634,7 +634,7 @@ async def decide(c, *, channel: str, text: str, user_id: str, username: str | No
         if not s["enabled"] and not is_test:
             # هوش مصنوعی خاموش است و موتور فهم نفهمید: دایرکت به همکار، کامنت بی‌جواب
             if channel == "dm":
-                d = Decision("handoff", reply=random.choice(brain_engine.brain.UNKNOWN_LEADS),
+                d = Decision("handoff", reply=random.choice(brain_engine.brain.UNKNOWN_LEADS) + "\n\n" + brain_engine.advice.HELP_LINE,
                              handoff_reason=f"ربات نفهمید: {text[:120]}")
                 return _finish(c, d, s, channel, text, is_test, ctx, model="brain", cost=0.0, check_confidence=False)
             return _log(c, Decision("ignore", skip_reason="not_understood"), model="brain", **ctx)

@@ -84,6 +84,11 @@ def situation(text, trade=False, intent_id=""):
     return ""
 
 
+def is_custom(it):
+    """نیتی که صاحب فروشگاه (یا تأیید مشتری) یاد داده، نه نیت‌های پیش‌فرض: همیشه بر راهنما و پیشنهاد خودکار مقدم است."""
+    return bool(it) and not str(it.get("id") or "").startswith("i_")
+
+
 def is_trade(text):
     return bool(catalog.TRADE_RX.search(brain.norm(text)))
 
@@ -98,6 +103,45 @@ def expand(text):
     if not text or not _PAIR_ASK.search(text):
         return text
     return _PAIR.sub(lambda m: f"{m.group(1)}{m.group(2) or ''}{m.group(3)}{m.group(1)} ", text)
+
+
+def with_prev(text, prev):
+    """«با ۱۴ پرو چه فرقی داره؟» بعد از «۱۳ پرو»: طرف اول مقایسه، مدل گفتگوست."""
+    if not specs.key_of(prev or "") or not re.search(r"فرق|تفاوت|مقایسه|بهتره|یا |نسبت به", brain.norm(text)):
+        return text
+    ks = specs.find_models(text)
+    return f"مقایسه {prev} با {specs.name_of(ks[0])}" if len(ks) == 1 and ks[0] != specs.key_of(prev) and re.match(r"(?:با|یا|نسبت)\b", brain.norm(text)) else text
+
+
+def parts(text, intents, product=""):
+    """پیام چندسؤالی ← [(نوع، بند، نیت یا متن)]؛ نوع: item (نیت)، fact (متن آماده)، inst (کالای قسط). کمتر از دو جواب: [].
+    مدلی که در یک بند آمده به بندهای بعدی هم می‌رسد («۱۳ پرو چنده؟ قسطی هم میدید؟»).
+    text خام باشد: تصحیح غلط تایپی علامت سؤال را که مرز بندهاست برمی‌دارد."""
+    cl = [brain.spell(x, intents) or x for x in brain.clauses(text)]
+    if len(cl) < 2:
+        return []
+    ms = specs.find_models(text)
+    if len(ms) >= 2 or (brain.match(text, intents)[0] or {}).get("id") in ("i_compare", "i_notify"):
+        return []                   # «بین ۱۲ و ۱۳ کدوم بهتره؟»، «۱۶ و ۱۷ اومد خبرم کنید»: یک سؤال است
+    own = ms[0] if ms else None
+    prod = specs.name_of(own) if own else product
+    out, seen = [], set()
+    for c in cl:
+        rest = brain.smalltalk(c)[1]
+        if not rest:
+            continue
+        bare = own and own in specs.find_models(c)
+        x = installment_item(c, prod)
+        fact = "" if x else follow_text(re.sub(r"[\d۰-۹]+(?: ?(?:پرو|مکس|پلاس|مینی))*", " ", c) if bare else c, prod)
+        it = None if x or fact else brain.match(rest, intents)[0]
+        if it is None and not x and not fact and bare:
+            it = next((i for i in intents if i.get("id") == "i_price"), None)
+        kind, val = ("inst", x) if x else ("fact", fact) if fact else ("item", it)
+        key = kind + (str(it.get("id")) if it else fact[:20] if fact else "")
+        if val and key not in seen:
+            seen.add(key)
+            out.append((kind, c, val))
+    return out[:4] if len(out) >= 2 else []
 
 
 # ---------- ادامه‌ی گفتگو درباره‌ی همان مدل ----------
@@ -177,6 +221,13 @@ def is_general(text):
     """سؤال درباره‌ی همه‌ی گوشی‌هاست، نه مدل گفتگو: «ارزون‌ترین گوشی چنده»، «لیست قیمت»، «چی دارید»."""
     t = brain.norm(text)
     return bool(re.search(r"(?:گرون|گران|ارزون|ارزان) ?ترین(?! ?ش)(?!\S*ش(?!\S))|بهترین|(?<!\S)لیست|چی ?دار(?:ید|ین)|گوشی ?(?:ها|یا)", t))
+
+
+def about_it(text, product):
+    """جواب سؤال ادامه‌دار درباره‌ی مدل گفتگو («دوربینش خوبه؟»)؛ '' اگر از همه‌ی مدل‌ها می‌پرسد («کدوم دوربینش بهتره؟»)."""
+    if is_general(text) or re.search(r"کدوم|کدام|پیشنهاد", brain.norm(text)):
+        return ""
+    return follow_text(text, product)
 
 
 def follow_query(text, product, intent_id=""):

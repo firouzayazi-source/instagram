@@ -86,7 +86,7 @@ async def test_brain_layer_in_decide_without_ai(env):
         assert d.reply and d.public_reply in ai.DEFAULTS["public_ack"]
 
         d = await ai.decide(c, channel="dm", text="زکخحج قثفغ", user_id="u3")
-        assert d.action == "handoff" and d.reply in brain_engine.brain.UNKNOWN_LEADS
+        assert d.action == "handoff" and d.reply.split("\n")[0] in brain_engine.brain.UNKNOWN_LEADS
         d = await ai.decide(c, channel="comment", text="زکخحج قثفغ", user_id="u4")
         assert d.action == "ignore" and not d.reply
 

@@ -429,7 +429,7 @@ async def test_customer_satisfaction_teaches_offline_brain(env):
     from app import learning
     ai.set_client(FakeClaude(GOOD))
     ig = SalesIG()
-    q = "برای سفر زیاد کدوم آیفون باتریش بهتر جواب میده"
+    q = "توی هواپیما چه نکته‌ای رو باید رعایت کرد"       # سؤالی که راهنمای آفلاین هم جوابش را ندارد
     with db.connect() as c:
         ai.save_settings(c, {"enabled": True})
         await run(ig, c, "e1", "message", msg("m1", q))

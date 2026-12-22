@@ -18,6 +18,7 @@ class Incoming:
     source: str = ""      # دایرکت: story_reply (جواب به استوری) | mention (منشن در استوری) | icebreaker | ""
     payload: str = ""     # postback دکمه‌ها، مثل ORDER:123
     images: list = field(default_factory=list)   # آدرس عکس‌های پیام (مثلاً رسید پرداخت)
+    prev_product: str = ""      # مدلی که پیش از این پیام حرفش بود (حافظه‌ی گفتگو)
 
 
 def trigger_matches(trigger: dict, text_norm: str) -> bool:

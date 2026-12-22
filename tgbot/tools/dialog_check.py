@@ -105,7 +105,7 @@ async def main():
     B.forward_to_admin, B.notify_handoff = human, nop
     bot = NS(send_chat_action=nop, send_message=nop, set_message_reaction=nop)
     db.init()
-    has_trade = "trade" in inspect.signature(E.decide).parameters
+    has_trade, has_prev = ("trade" in inspect.signature(E.decide).parameters, "prev" in inspect.signature(E.decide).parameters)
 
     async def telegram(uid, conv):
         u = NS(id=uid, first_name="مشتری", username=None, last_name=None, language_code="fa", is_bot=False)
@@ -126,9 +126,11 @@ async def main():
         with db.connect() as c:
             for i, (text, _) in enumerate(conv):
                 db.add_message(c, f"{uid}-{i}", uid, "in", text)
+                before = memory.recall(c, uid).get("product", "")
                 memory.remember(c, uid, text)
                 memo = memory.recall(c, uid)
                 kw = {"trade": memory.trading(c, uid)} if has_trade else {}
+                kw.update({"prev": before} if has_prev else {})
                 r = E.decide(text, None, memo.get("product", ""), memo.get("budget", 0), **kw)
                 out.append("⟦AI⟧" if r is None else ("⟦همکار⟧ " if r[0] == "handoff" else "") + r[1])
         return out

@@ -148,6 +148,7 @@ async def handle_event(ig, row, c, extra_texts: list[str] | None = None, store_o
         username = db.conversation_username(c, inc.user_id)
         human = bool(db.human_until(c, inc.user_id))
         hint = memory.recall(c, inc.user_id).get("product", "")    # «ثبت سفارش» برای همان مدلی که می‌پرسید
+        inc.prev_product = hint
         memory.remember(c, inc.user_id, inc.text)
         reply = None
         if inc.payload.startswith("ORDER:") and s["order_enabled"] and not human:
@@ -431,7 +432,7 @@ async def handle_ai(ig, row, c, payload, inc: Incoming) -> str:
         notes.append(memory.note(memo))
     d = await ai.decide(c, channel=inc.channel, text=inc.text, user_id=inc.user_id, username=username, event_id=row["id"],
                         note="\n".join(notes), s=s, product_hint=mnote.get("product", "") or memo.get("product", ""),
-                        budget=memo.get("budget", 0), trade=trade)
+                        budget=memo.get("budget", 0), trade=trade, prev=inc.prev_product)
     crm.auto_tag(c, crm.cid("ig", inc.user_id), d.intent)
     if d.action == "ignore" or (d.action == "skip" and d.skip_reason == "emoji"):
         return "ignored"
