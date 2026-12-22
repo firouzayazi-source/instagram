@@ -21,6 +21,8 @@ CLAUDE.md rules win over this skill (Persian reports, commands in their own code
   alternatives with `|`, a leading `!` marks a known failure). Exit code 1 on any new failure.
 - `python3 tools/answer_check.py scan FILE [--faq faq.json] [--catalog catalog.json]` — coverage of real
   messages (`unmatched.json`, `[[text,count],…]`, or one message per line), grouped by route.
+- `python3 tools/dialog_check.py [FILE] [-v]` — multi-turn conversations on BOTH paths (Telegram and Instagram DM), checking the
+  reply text, not the route. Situations and follow-ups live in `dialog.py`. Never write rules from `dialogs_heldout*.tsv`.
 - Routes: an intent id (`i_hours`…), `catalog`, `smalltalk`, `dym` (asked "did you mean…?"),
   `human` (handed to a colleague on purpose, e.g. complaint), `unknown`, `timeout`/`error:*` (a bug — fix first).
 

@@ -419,11 +419,12 @@ async def handle_ai(ig, row, c, payload, inc: Incoming) -> str:
         notes.append(f"این پیام درباره‌ی {what} است که صاحب پیج درباره‌اش نوشته: "
                      f"{mnote.get('product', '')} {mnote.get('note', '')}".strip())
     memo = memory.recall(c, inc.user_id) if inc.channel == "dm" else {}
+    trade = inc.channel == "dm" and memory.trading(c, inc.user_id)
     if memory.note(memo):
         notes.append(memory.note(memo))
     d = await ai.decide(c, channel=inc.channel, text=inc.text, user_id=inc.user_id, username=username, event_id=row["id"],
                         note="\n".join(notes), s=s, product_hint=mnote.get("product", "") or memo.get("product", ""),
-                        budget=memo.get("budget", 0))
+                        budget=memo.get("budget", 0), trade=trade)
     crm.auto_tag(c, crm.cid("ig", inc.user_id), d.intent)
     if d.action == "ignore" or (d.action == "skip" and d.skip_reason == "emoji"):
         return "ignored"

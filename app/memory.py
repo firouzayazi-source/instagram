@@ -29,7 +29,8 @@ def remember(c, uid: str, text: str) -> None:
     """مدل و بودجه‌ی این پیام (اگر داشت) جای قبلی‌ها را می‌گیرد؛ بقیه دست نمی‌خورد."""
     t = text or ""
     product = ""
-    if brain_engine._catalog_ready():   # همان فهم فهرست کالا: «۱۳ ۱۲۸» آیفون ۱۳ است، نه ۱۲
+    if brain_engine._catalog_ready() and not brain_engine.dialog.is_trade(t):   # «۱۱ دارم با ۱۳ عوض کنم»: ۱۱ مال خودش است
+        # همان فهم فهرست کالا: «۱۳ ۱۲۸» آیفون ۱۳ است، نه ۱۲
         model = brain_engine.catalog.parse(t).get("model") or ""
         product = brain_engine.catalog.model_name(model) if model else ""
     budget = budget_of(t)
@@ -48,6 +49,13 @@ def recall(c, uid: str, max_age: float = MAX_AGE) -> dict:
     if not r or time.time() - r["updated_at"] > max_age:
         return {}
     return {"product": r["product"], "budget": r["budget"]}
+
+
+def trading(c, uid: str) -> bool:
+    """در چند پیام اخیر حرف معاوضه یا فروش گوشی خود مشتری بوده («چقدر باید بدم؟» یعنی مابه‌التفاوت)."""
+    rows = c.execute("SELECT text FROM messages WHERE user_id=? AND direction='in' AND created_at>? "
+                     "ORDER BY created_at DESC LIMIT 5", (uid, time.time() - 1800)).fetchall()
+    return any(brain_engine.dialog.is_trade(r["text"] or "") for r in rows)
 
 
 def note(m: dict) -> str:

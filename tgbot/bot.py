@@ -7,6 +7,7 @@ import specs       # مشخصات فنی آیفون‌ها (مقایسه)
 import apple_db    # دانشنامه‌ی همه‌ی محصولات اپل (مشخصات، رنگ، حافظه، سال)
 import tradein     # تخمین اولیه‌ی قیمت گوشی کارکرده‌ی مشتری با جدول صاحب فروشگاه
 import profanity   # تشخیص فحش و توهین
+import dialog      # موقعیت‌ها و سؤال‌های ادامه‌دار (مشترک با اینستاگرام)
 import catalog     # لیست کالای زنده از سایت (stland.ir)
 import sitepages   # صفحه‌ها و نوشته‌های سایت برای جواب آفلاین (به‌جز کالا)
 from telegram import (Update, ReplyKeyboardMarkup, ReplyKeyboardRemove, InlineKeyboardMarkup,
@@ -1255,7 +1256,7 @@ async def prune_threads(days=60):
     await db.commit()
 
 # برچسب‌های خوانا برای منبع ورود (پارامتر deep-link)
-SOURCE_LABELS = {"ref":"👥 دعوت دوست","insta":"📸 اینستاگرام","instagram":"📸 اینستاگرام","tg":"✈️ تلگرام",
+SOURCE_LABELS = {"ref":"👥 دعوت دوست","insta":"📸 از لینک اینستاگرام","instagram":"📸 از لینک اینستاگرام","tg":"✈️ تلگرام",
                  "telegram":"✈️ تلگرام","bale":"💬 بله","ble":"💬 بله","site":"🌐 سایت",
                  "web":"🌐 سایت","card":"🪧 کارت ویزیت","qr":"🔳 کد QR","shop":"🏪 حضوری"}
 _SRC_RE = __import__("re").compile(r"^[A-Za-z0-9_-]{1,32}$")
@@ -5891,7 +5892,7 @@ QUICK_INTENTS = ["i_price","i_install","i_advisor","i_human"]   # زیر سلا�
 # می‌شود؛ هر فیلدی که خودش نوشته دست‌نخورده می‌ماند. در کلیدواژه‌ها و
 # جمله‌های نمونه، فقط موردهای تازه اضافه می‌شوند — چیزی که ادمین پاک کرده
 # برنمی‌گردد. نیتی که ادمین حذف کرده هم دوباره ساخته نمی‌شود.
-SEED_VERSION = 16
+SEED_VERSION = 17
 
 # ── گسترش معنایی نیت‌ها (۲۷ آبان ۱۴۰۵): همان موضوع با کلمه‌های دیگر («چند میگیرین» = قیمت، «کم کم بدم» = اقساط).
 # فقط کلیدواژه و جمله‌ی نمونه؛ متن جواب‌ها دست نمی‌خورد. با SEED_VERSION تازه به faq.json سرور هم می‌رسد.
@@ -5935,7 +5936,7 @@ INTENT_EXTRA_2 = {
                     "examples": ["گوشی جعبه باز هم دارین", "اپن باکس چی دارید"]},
     "i_genuine": {"keys": ["ریفربیش", "رفربیش", "ریفر", "refurbished", "refurbish", "ترو تون", "تروتون", "true tone",
                            "truetone", "فیس ایدی", "faceid", "face id", "ال سی دی", "lcd", "صفحه عوض", "ال سی دیش",
-                           "صفحش عوض", "باتری عوض", "قطعه داره"],
+                           "صفحش عوض", "باتری عوض", "قطعه داره", "چند ماه کار کرده", "چقدر کار کرده", "چند وقت کار کرده"],
                   "examples": ["فیس ایدی گوشی کار میکنه", "تروتونش فعاله", "گوشی ریفربیش شده نیست",
                                "صفحه گوشی اصلیه"]},
     "i_payment": {"keys": ["زرین پال", "زرینپال", "zarinpal", "سامان", "شبا", "پایا", "واریز", "درگاه پرداخت",
@@ -7929,6 +7930,7 @@ async def run_intent(msg,item,user,bot,lead="",product="",dry=False,text="",tail
         _bg(_book(),"intent bookkeeping")
     prev=brain_ctx.get(uid) or {}
     keep_product=product or prev.get("product","")
+    if dialog.is_general(text): keep_product=product    # «ارزون‌ترین گوشی چنده» بعد از «۱۷ پرو»: همه‌ی گوشی‌ها
     wl_product=""
 
     if (action=="prices" or item.get("id")=="i_stock") and \
@@ -7955,7 +7957,10 @@ async def run_intent(msg,item,user,bot,lead="",product="",dry=False,text="",tail
                                  reply_markup=main_menu())
             if not dry: await notify_handoff(bot,user,why="درخواست اپل‌آیدی (لینک ربات اپل‌آیدی در منو تنظیم نشده)",icon="🆔")
     elif action=="hours":
-        body=_join(lead,answer,status_line() or "",wh_today_block() or "")
+        today=str(jdatetime.datetime.fromgregorian(datetime=datetime.now(IRAN_TZ)).weekday())
+        one=dialog.day_line(text,workhours.get("schedule",{}),today) if workhours.get("enabled",True) else ""
+        # «جمعه‌ها بازید؟» همان جمعه را می‌خواهد، نه وضعیت همین لحظه
+        body=_join(lead,answer,one or wh_today_block() or status_line() or "")
         rows=rows+[[InlineKeyboardButton("📆 برنامه‌ی هفتگی",callback_data="wh_weekly")]]
         if not dry and visit_days():
             rows=rows+[[InlineKeyboardButton("🗓 رزرو زمان بازدید",callback_data="vis_go")]]
@@ -7998,11 +8003,16 @@ async def run_intent(msg,item,user,bot,lead="",product="",dry=False,text="",tail
         if action=="compare" and len(keys)==1 and prev_k and prev_k not in keys: keys=[prev_k]+keys
         ars=apple_db.find(text)
         if action=="specs" and not keys and pk and not ars: keys=[pk]
+        facts_=dialog.fact_lines(ars[0],text) if action=="specs" and len(ars)==1 else []   # فقط همان چیزی که پرسیده، نه کل کارت
         if action=="compare" and len(keys)>=2:
             await _send_html(msg,_join(esc(lead),specs.compare_text(keys)),rows)
             keep_product=specs.name_of(keys[1])
         elif action=="compare" and len(ars)>=2:          # مدل‌های بیرون از جدول آیفون ۱۱+ (آیفون قدیمی، آیپد، مک…)
             await _send_html(msg,_join(esc(lead),apple_db.compare(ars)),rows)
+        elif facts_:
+            name_=ars[0].get("name_fa") or ars[0]["name"]
+            await msg.reply_text(_join(lead,f"📱 {name_}\n"+"\n".join(facts_)),reply_markup=InlineKeyboardMarkup(rows) if rows else main_menu())
+            if keys: keep_product=specs.name_of(keys[0])
         elif keys:
             # کارت دانشنامه کامل‌تر است (رنگ‌ها، حافظه‌ها، وزن)؛ اگر داده نبود همان جدول
             one=next((r for r in ars if r.get("category")=="iphone"),None) if ars else None
@@ -8081,6 +8091,85 @@ async def notify_handoff(bot,user,why="درخواست صحبت با همکار",
 def _multi_label(items):
     return {"id":"multi","button":" + ".join(faq_title(x) for x in items)}
 
+COMPLAINT_OK = {"i_return","i_warranty","i_phone","i_address","i_hours"}
+
+async def _dialog_reply(update,ctx,msg,user,text,a,lead,mood,prod,c,dry):
+    """موقعیت‌ها و سؤال‌های ادامه‌دار (tgbot/dialog.py، مشترک با اینستاگرام). True یعنی رسیدگی شد."""
+    uid=user.id
+    sit=dialog.situation(text,c.get("intent")=="i_tradein" and time.time()-c.get("ts",0)<CTX_TTL,(a["intent"] or {}).get("id"))
+    if sit in dialog.HUMAN:
+        day=dialog.day_line(text,workhours.get("schedule",{}),str(jdatetime.datetime.fromgregorian(
+            datetime=datetime.now(IRAN_TZ)).weekday())) if sit=="visit" and workhours.get("enabled",True) else ""
+        rows=[[InlineKeyboardButton("🗓 رزرو زمان بازدید",callback_data="vis_go")]] if sit=="visit" and not dry and visit_days() else None
+        await _typing(ctx.bot,msg.chat_id)
+        await msg.reply_text(_join(lead,dialog.LEADS[sit],day),reply_markup=InlineKeyboardMarkup(rows) if rows else main_menu())
+        if not dry: await forward_to_admin(update,ctx,ack=False,count=False)
+        return True
+    if sit=="decline":
+        brain_ctx.pop(uid,None)
+        await msg.reply_text(_join(lead,brain.say("no")),reply_markup=main_menu())
+        return True
+    own=a["product"] or prod
+    if sit=="restock" and catalog.fresh():             # همین حالا موجود است؟ اول همان را نشان بده
+        q=catalog.parse(text,own)
+        if q.get("model"): own=catalog.model_name(q["model"])
+        if q.get("model") and catalog.search(q) and faq_item("i_price"):
+            await run_intent(msg,faq_item("i_price"),user,ctx.bot,lead=lead,dry=dry,text=text,product=own)
+            return True
+    it=faq_item(dialog.INTENT.get(sit,""))
+    if it and it.get("enabled",True):
+        await _typing(ctx.bot,msg.chat_id)
+        if (it.get("action") or "")=="human":
+            # «گرونه»: همکار خبردار می‌شود ولی ربات ساکت نمی‌شود (run_intent یک ساعت ساکتش می‌کرد) تا سؤال بعدی بی‌جواب نماند
+            await msg.reply_text(_join(lead,brain.fill(brain.pick_variant(it.get("answer",""),product=own),name="",
+                product=canon_product(own),shop=SHOP_NAME,status="",hours="")) or "🙏",reply_markup=main_menu())
+            brain_ctx[uid]={**c,"intent":it["id"],"ts":time.time(),"product":own}
+            if not dry: await forward_to_admin(update,ctx,ack=False,count=False)
+            return True
+        await run_intent(msg,it,user,ctx.bot,lead=lead,dry=dry,text=text,product=own)
+        return True
+    if mood=="issue" or not prod or not catalog.fresh(): return False
+    x=dialog.installment_item(text,prod) if inst_cfg() and not dialog.own_model(text) else None
+    if x:
+        await _typing(ctx.bot,msg.chat_id)
+        await msg.reply_text(_join(esc(lead),catalog.installment_html(x,inst_cfg())),parse_mode="HTML",
+            reply_markup=_cat_markup([[("🖼 عکس و جزئیات",f"cat_p_{x['id']}"),("🛒 رزرو",f"cat_rsv_{x['id']}")]]))
+        brain_ctx[uid]={**c,"intent":"i_install","ts":time.time(),"product":prod}
+        return True
+    ans=dialog.follow_text(text,prod)
+    if ans:
+        await _typing(ctx.bot,msg.chat_id)
+        await msg.reply_text(_join(lead,ans),reply_markup=main_menu())
+        brain_ctx[uid]={**c,"ts":time.time(),"product":prod}
+        return True
+    return False
+
+async def _core_reply(update,ctx,msg,user,text,lead,prod,dry):
+    """جواب مغز مرکزی (هوش مصنوعی) اگر روشن است. None: خاموش یا بی‌جواب؛ وگرنه نتیجه‌ی رسیدگی."""
+    _stop_typing=asyncio.Event()
+    if not dry: _bg(_keep_typing(ctx.bot,msg.chat_id,_stop_typing),"typing loop")
+    try: ai=await core_think(text,user,dry)
+    finally: _stop_typing.set()
+    if not ai: return None
+    brain_ctx[user.id]={"ts":time.time(),"product":prod}
+    await _typing(ctx.bot,msg.chat_id)
+    body=_join(lead,ai["reply"].strip())
+    if ai["action"]=="reply":
+        # رضایت مشتری: جوابی که پسندید به دانش آفلاین می‌رود و دفعه‌ی بعد بی‌هزینه جواب داده می‌شود
+        kb=(InlineKeyboardMarkup([[InlineKeyboardButton("👍 مفید بود",callback_data=f"fb_u_{ai['log_id']}"),
+                                   InlineKeyboardButton("👎 نه",callback_data=f"fb_d_{ai['log_id']}")]])
+            if ai.get("ask_feedback") and ai.get("log_id") and not dry else main_menu())
+        await msg.reply_text(body,reply_markup=kb)
+        if not dry and get_setting("ai_cc_admin"):
+            _bg(forward_to_admin(update,ctx,auto={"id":"ai","button":"🤖 هوش مصنوعی: "+ai["reply"].strip()[:120]},
+                                 count=False),"cc admin")
+        return True
+    if dry:
+        await msg.reply_text(body+"\n\n🧪 (در حالت واقعی، پیام برای همکار فرستاده می‌شد)")
+        return True
+    await log_unmatched(text,user)
+    return await forward_to_admin(update,ctx,count=False,ack_lead=body)
+
 async def assistant_reply(update,ctx,text,user,dry=False):
     """پاسخ دستیار به یک پیام متنی مشتری. True یعنی رسیدگی شد.
 
@@ -8093,6 +8182,7 @@ async def assistant_reply(update,ctx,text,user,dry=False):
     try:                      # غلط تایپی پیش از هر چیز: «ساام»، «ایغون ۱۱»، «سفارس بدم»
         text=brain.spell(text,intents) or text
     except Exception as e: logger.debug(f"spell: {e}")
+    text=dialog.expand(text)
     a=brain.analyze(text,intents)
     tags=a["tags"]; c=brain_ctx.get(uid) or {}
     name=(user.first_name or "").strip()[:20]
@@ -8138,7 +8228,9 @@ async def assistant_reply(update,ctx,text,user,dry=False):
         await _typing(ctx.bot,msg.chat_id)
         await msg.reply_text(body,reply_markup=main_menu())
         it=a["intent"]
-        if it and (it.get("action") or "") not in ("human","notify","advisor"):
+        # کنار شکایت فقط چیزی که به کارش می‌آید؛ «معاوضه هم داریم» زیر «گوشی خریدم خاموش میشه» بی‌ربط بود
+        if it and (it.get("id") in COMPLAINT_OK if mood=="complaint" else
+                   (it.get("action") or "") not in ("human","notify","advisor")):
             await run_intent(msg,it,user,ctx.bot,product=a["product"],text=text)
         await forward_to_admin(update,ctx,ack=False,count=False,urgent=mood)
         # شکایت دستِ آدم است؛ ولی «چرا جواب نمیدید» شاید نیمه‌شب باشد — دستیار
@@ -8146,6 +8238,13 @@ async def assistant_reply(update,ctx,text,user,dry=False):
         if mood=="complaint": set_human(uid,ctx.bot)
         return True
     if mood=="issue": lead=_join(lead,random.choice(brain.MOOD_LEADS["issue"]))
+
+    # ۲٫۲) موقعیت‌ها («واریز کردم»، «سفارشم کجاست»، «گرونه») و سؤال ادامه‌دار درباره‌ی مدل گفتگو («باتریش چنده؟»)
+    ctx_prod=c.get("product","") if now-c.get("ts",0)<CTX_TTL else ""
+    if await _dialog_reply(update,ctx,msg,user,text,a,lead,mood,ctx_prod,c,dry): return True
+    # پیام بلند و چندبخشی: اگر مغز مرکزی روشن است همان جواب بدهد، نه موتور آفلاین به یک تکه‌اش
+    if dialog.is_long(text) and mood!="issue" and await _core_reply(update,ctx,msg,user,text,lead,ctx_prod,dry):
+        return True
 
     # ۲٫۴) مشخصات، رنگ‌ها، حافظه‌ها و سال عرضه‌ی هر محصول اپل از دانشنامه (apple_db؛ ۶ آذر ۱۴۰۵) — نه قیمت و موجودی
     if mood!="issue":
@@ -8177,14 +8276,15 @@ async def assistant_reply(update,ctx,text,user,dry=False):
                 await _cat_send(msg,catalog.view_results(res,st["q"],st["page"],_cat_foot(),st["title"]))
                 return True
         pit=faq_item("i_price"); q=catalog.parse(text,a["product"])
-        # قیمت، رنگ، حافظه، باتری، «ارزون‌ترین» حتماً جستجوی کالاست؛ لوازم جانبی و «پرو مکس»
-        # فقط وقتی نیت دیگری محکم نخورده باشد
-        shop=any(k in q for k in ("color","max","min","sort","storage","battery"))
-        strong=shop or any(k in q for k in ("variant","acc"))
-        other=a["intent"] and a["intent"].get("id") not in ("i_price","i_stock","i_accessory")
+        # «۲۵۶ ندارید؟»، «ارزون‌ترینش»: ادامه‌ی همان مدل گفتگو
+        fq=dialog.follow_query(text,ctx_prod,(a["intent"] or {}).get("id"))
+        if pit and fq is not None:
+            await _typing(ctx.bot,msg.chat_id)
+            await run_intent(msg,pit,user,ctx.bot,lead=lead,dry=dry,text=text,product=ctx_prod)
+            return True
         # «قسطی ۱۳ پرو چقدر میشه؟» — اقساط ارزان‌ترین موجودهای همان مدل
         if inst_cfg() and (q.get("model") or q.get("variant")) and \
-                re.search(r"قسط|اقساط",brain.norm(text)):
+                re.search(r"قسط|اقساط|پیش ?پرداخت",brain.norm(text)):
             res=catalog.search(q)[:2]
             if res:
                 await _typing(ctx.bot,msg.chat_id)
@@ -8197,7 +8297,9 @@ async def assistant_reply(update,ctx,text,user,dry=False):
         # معاوضه («۱۳ دارم ۵۰ روش بذارم») و نیت‌های محکم دیگر (اقساط، مقایسه…) جستجوی کالا نیستند
         if pit and catalog.wants_catalog(text,q,(a["intent"] or {}).get("id"),HAVE_RX,LIST_RX):
             await _typing(ctx.bot,msg.chat_id)
-            await run_intent(msg,pit,user,ctx.bot,lead=lead,dry=dry,text=text,product=a["product"])
+            # «قیمت ۱۳» هم مدل گفتگو را معلوم می‌کند (brain.product عدد تنها را مدل نمی‌گیرد)
+            await run_intent(msg,pit,user,ctx.bot,lead=lead,dry=dry,text=text,
+                             product=a["product"] or (catalog.model_name(q["model"]) if q.get("model") else ""))
             return True
 
     fresh=now-c.get("ts",0)<CTX_TTL
@@ -8301,29 +8403,8 @@ async def assistant_reply(update,ctx,text,user,dry=False):
     # ۶٫۵) هوش مصنوعی مرکزی (اگر در پنل وب روشن است): جواب واقعی به‌جای «متوجه نشدم» یا سپردن به همکار.
     # مشکلِ دستگاه هم از آن می‌گذرد: اگر جواب کامل نداشته باشد خودش ارجاع (handoff) می‌دهد.
     # تا جواب مغز مرکزی برسد (چند ثانیه)، «در حال نوشتن…» یکسره دیده شود، نه سکوت
-    _stop_typing=asyncio.Event()
-    if not dry: _bg(_keep_typing(ctx.bot,msg.chat_id,_stop_typing),"typing loop")
-    try: ai=await core_think(text,user,dry)
-    finally: _stop_typing.set()
-    if ai:
-        brain_ctx[uid]={"ts":now,"product":prod}
-        await _typing(ctx.bot,msg.chat_id)
-        body=_join(lead,ai["reply"].strip())
-        if ai["action"]=="reply":
-            # رضایت مشتری: جوابی که پسندید به دانش آفلاین می‌رود و دفعه‌ی بعد بی‌هزینه جواب داده می‌شود
-            kb=(InlineKeyboardMarkup([[InlineKeyboardButton("👍 مفید بود",callback_data=f"fb_u_{ai['log_id']}"),
-                                       InlineKeyboardButton("👎 نه",callback_data=f"fb_d_{ai['log_id']}")]])
-                if ai.get("ask_feedback") and ai.get("log_id") and not dry else main_menu())
-            await msg.reply_text(body,reply_markup=kb)
-            if not dry and get_setting("ai_cc_admin"):
-                _bg(forward_to_admin(update,ctx,auto={"id":"ai","button":"🤖 هوش مصنوعی: "+ai["reply"].strip()[:120]},
-                                     count=False),"cc admin")
-            return True
-        if dry:
-            await msg.reply_text(body+"\n\n🧪 (در حالت واقعی، پیام برای همکار فرستاده می‌شد)")
-            return True
-        await log_unmatched(text,user)
-        return await forward_to_admin(update,ctx,count=False,ack_lead=body)
+    done=await _core_reply(update,ctx,msg,user,text,lead,prod,dry)
+    if done is not None: return done
 
     # ۷) نفهمیدم — حدس نمی‌زنیم. بار اول از خودِ مشتری می‌خواهیم بازتر بنویسد (با چند موضوع
     # پرکاربرد)؛ فقط اگر پشت سر هم دوباره نفهمیدیم، یا مشکلِ دستگاه است، به همکار می‌سپاریم.

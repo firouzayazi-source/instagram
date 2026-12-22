@@ -563,7 +563,8 @@ def _log(c, d: Decision, *, event_id, channel, user_id, username, text, model=""
 
 async def decide(c, *, channel: str, text: str, user_id: str, username: str | None = None,
                  event_id: str | None = None, is_test: bool = False, s: dict | None = None,
-                 skip_brain: bool = False, note: str = "", product_hint: str = "", budget: int = 0) -> Decision:
+                 skip_brain: bool = False, note: str = "", product_hint: str = "", budget: int = 0,
+                 trade: bool = False) -> Decision:
     """channel: comment | dm (اینستاگرام) | telegram. skip_brain برای کانالی که موتور فهم را خودش اجرا کرده."""
     s = s or settings(c)
     ctx = dict(event_id=event_id, channel=channel, user_id=user_id, username=username, text=text, is_test=is_test)
@@ -578,9 +579,13 @@ async def decide(c, *, channel: str, text: str, user_id: str, username: str | No
     if s["skip_emoji_only"] and is_emoji_only(text):
         return _log(c, Decision("skip", skip_reason="emoji"), **ctx)
 
+    # پیام بلند و چندبخشی: موتور آفلاین فقط به یک تکه‌اش جواب می‌داد؛ اگر فروشنده‌ی هوشمند آماده است خودش بخواند.
+    # شکایت و ناراحتی همچنان با موتور آفلاین است (فوری به همکار).
+    long_to_ai = channel == "dm" and s["enabled"] and brain_engine.dialog.is_long(text) and _agent_ready(c, s) \
+        and not brain_engine.brain.mood(text)
     # لایه‌ی ۱: موتور فهم مشترک با تلگرام (رایگان، فوری، همان دانش ربات تلگرام)
-    if brain_on and brain_engine.available():
-        r = brain_engine.decide(text, username, product_hint, budget,
+    if brain_on and brain_engine.available() and not long_to_ai:
+        r = brain_engine.decide(text, username, product_hint, budget, trade=trade,
                                 log_who=(f"ig:{user_id or username}" if channel in ("dm", "comment") and not is_test else None))
         if r:
             action, reply, intent, score, reason = r
@@ -602,8 +607,7 @@ async def decide(c, *, channel: str, text: str, user_id: str, username: str | No
     if s["monthly_budget_usd"] and month_cost(c) >= s["monthly_budget_usd"]:
         return _log(c, Decision("skip", skip_reason="budget"), **ctx)
 
-    if s.get("agent_enabled", True) and channel != "comment" and s["provider"] == "anthropic" \
-            and _usable("anthropic") and hasattr(get_client("anthropic"), "tool_turn"):
+    if channel != "comment" and _agent_ready(c, s):
         d = await _decide_agent(c, s, channel, text, user_id, username, note, is_test, ctx)
         if d is not None:
             return d
@@ -649,6 +653,13 @@ async def decide(c, *, channel: str, text: str, user_id: str, username: str | No
         return _log(c, Decision("error", usage=usage), model=model, cost=cost, error=f"خروجی نامعتبر: {e}", **ctx)
 
     return _finish(c, d, s, channel, text, is_test, ctx, model=model, cost=cost, note=note)
+
+
+def _agent_ready(c, s: dict) -> bool:
+    """فروشنده‌ی هوشمند روشن است، کلید دارد و بودجه‌ی ماه تمام نشده."""
+    return bool(s.get("agent_enabled", True) and s["provider"] == "anthropic" and _usable("anthropic")
+                and hasattr(get_client("anthropic"), "tool_turn")
+                and not (s["monthly_budget_usd"] and month_cost(c) >= s["monthly_budget_usd"]))
 
 
 def _agent_context(c, channel: str, user_id: str) -> str:

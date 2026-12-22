@@ -25,6 +25,7 @@ import apple_db  # noqa: E402  (tgbot/apple_db.py: دانشنامه‌ی محص�
 import appleid  # noqa: E402  (tgbot/appleid.py)
 import brain  # noqa: E402  (tgbot/brain.py)
 import catalog  # noqa: E402  (tgbot/catalog.py)
+import dialog  # noqa: E402  (tgbot/dialog.py: موقعیت‌ها و سؤال‌های ادامه‌دار)
 import specs  # noqa: E402  (tgbot/specs.py)
 
 SHOP_NAME = "استوک لند"
@@ -130,11 +131,25 @@ def log_search(q_desc: str, found: bool, who: str | None) -> None:
         pass
 
 
+def _price_list(limit: int = 14) -> str | None:
+    """«لیست قیمت بدید» در دایرکت: هر مدل موجود با کمترین قیمتش، از ارزان به گران؛ جزئیات در سایت."""
+    low: dict = {}
+    for x in catalog.search({"phone": True, "sort": "cheap"}):
+        if x.get("price"):
+            low.setdefault((x["model"], x["used"]), x)
+    if not low:
+        return None
+    rows = [f"• {catalog.model_name(m)}{' (کارکرده)' if used else ' (نو)'}: از {catalog.short_price(x['price'])}"
+            for (m, used), x in list(low.items())[:limit]]
+    more = f"\nو {catalog.fa(len(low) - limit)} مدل دیگر" if len(low) > limit else ""
+    return "📋 مدل‌های موجود امروز:\n" + "\n".join(rows) + more + f"\n\nاسم مدل رو بنویسید تا جزئیاتش رو بفرستم 🙂 لیست کامل: {SITE}"
+
+
 def _catalog_reply(text: str, product: str, budget: int = 0, who: str | None = None) -> str | None:
     """جستجوی کالا در فهرست سایت؛ None اگر پیام جستجوی کالا نبود."""
     q = _with_budget(catalog.parse(text, product), budget)
-    if not q:
-        return None
+    if not q or not catalog.is_search(q):     # فقط کلمه‌ی ناشناخته («هزینه‌ش چقدر میشه؟»): همه‌ی کالاها جوابش نیست
+        return _price_list() if LIST_RX.search(brain.norm(text)) else None
     res = catalog.search(q)
     what = catalog.describe(q) or "این مورد"
     if q.get("model") or q.get("variant") or q.get("acc"):
@@ -225,8 +240,9 @@ def open_at(ts: float):
     return False
 
 
-def _hours_text() -> str:
-    """ساعت کاری هفتگی از همان workhours.json ربات تلگرام، با وضعیت امروز."""
+def _hours_text(text: str = "") -> str:
+    """ساعت کاری هفتگی از همان workhours.json ربات تلگرام، با وضعیت امروز.
+    text: پیام مشتری؛ اگر روز معینی را پرسیده («جمعه‌ها بازید؟») فقط همان روز."""
     import jdatetime
     st = _load_json("settings.json", {})
     if isinstance(st, dict) and st.get("store_open") is False:
@@ -236,6 +252,9 @@ def _hours_text() -> str:
         return ""
     sched = wh["schedule"]
     today = str(jdatetime.datetime.fromgregorian(datetime=datetime.now(brain_tz())).weekday())
+    one = dialog.day_line(text, sched, today) if text else ""
+    if one:
+        return one
     rows = []
     for k, name in DAY_FA.items():
         day = sched.get(k, {})
@@ -253,11 +272,13 @@ def _render(item: dict, text: str, product: str, name: str):
     action = item.get("action") or ""
     if action == "prices" or item.get("id") in ("i_stock", "i_accessory"):
         cat = _catalog_reply(text, "" if item.get("id") == "i_accessory" else product) if _catalog_ready() else None
+        if not cat and _catalog_ready() and catalog.parse(text, product).get("rest"):
+            return "", "reply"        # کلمه‌ای هست که نفهمیدیم: حدس نمی‌زنیم، لایه‌ی بعد (هوش مصنوعی یا همکار)
         return (cat or _join(answer, f"قیمت‌های روز همیشه در سایت به‌روز است: {SITE}")), "reply"
     if action.startswith("section:"):
         return _join(answer, _section(action[8:])), "reply"
     if action == "hours":
-        return _join(answer, _hours_text()), "reply"
+        return _join(answer, _hours_text(text)), "reply"
     if action == "appleid":
         link = appleid_link()
         if link:
@@ -266,7 +287,10 @@ def _render(item: dict, text: str, product: str, name: str):
     if action == "human":
         return answer or "پیامتون رو به همکارم دادم، به‌زودی جواب می‌ده 🙏", "handoff"
     if action == "notify":
-        return answer or "حتماً! همکارم هر وقت رسید خبرتون می‌کنه 🔔", "handoff"
+        # متن این نیت برای منوی دکمه‌ای تلگرام است («انتخاب کنید 👇»)؛ در دایرکت دکمه‌ای نیست
+        q = catalog.parse(text, product) if _catalog_ready() else {}
+        what = catalog.model_name(q["model"]) if q.get("model") else product
+        return f"حتماً! همکارم هر وقت {what + ' ' if what else ''}رسید خبرتون می‌کنه 🔔", "handoff"
     if action in ("specs", "compare"):
         keys = specs.find_models(text)
         if action == "compare" and len(keys) >= 2:
@@ -280,9 +304,19 @@ def _render(item: dict, text: str, product: str, name: str):
     return answer, "reply"
 
 
-def decide(text: str, username: str | None = None, product_hint: str = "", budget: int = 0, log_who: str | None = None):
+def _installment_reply(text: str, product: str) -> str:
+    """قسط ارزان‌ترین موجود همان مدل، با همان فرمول ربات تلگرام؛ '' اگر شرایط کلی را پرسیده یا اقساط خاموش است."""
+    from . import facts
+    cfg = facts.installment_cfg()
+    x = dialog.installment_item(text, product) if cfg and _catalog_ready() else None
+    return _plain(catalog.installment_html(x, cfg)) if x else ""
+
+
+def decide(text: str, username: str | None = None, product_hint: str = "", budget: int = 0, log_who: str | None = None,
+           trade: bool = False):
     """تصمیم موتور فهم: (action، reply، intent، score، handoff_reason) یا None اگر محکم نفهمید.
-    product_hint: محصولِ پست یا استوری‌ای که پیام به آن جواب داده (وقتی خود پیام مدل را نگفته)."""
+    product_hint: محصولِ پست، استوری یا پیام‌های قبلی (وقتی خود پیام مدل را نگفته).
+    trade: پیام‌های قبلی همین مشتری درباره‌ی معاوضه‌ی گوشی خودش بوده."""
     its = intents()
     if not its:
         return None
@@ -291,7 +325,11 @@ def decide(text: str, username: str | None = None, product_hint: str = "", budge
         text = brain.spell(text, its) or text
     except Exception:  # noqa: BLE001
         pass
+    text = dialog.expand(text)
+    if product_hint and dialog.is_general(text):      # «ارزون‌ترین گوشی چنده» بعد از «۱۳ پرو»: همه‌ی گوشی‌ها
+        product_hint = ""
     a = brain.analyze(text, its)
+    hinted = bool(product_hint) and not a["product"] and not (_catalog_ready() and dialog.own_model(text))
     if not a["product"] and product_hint:
         a["product"] = product_hint
     tags = a["tags"]
@@ -307,23 +345,59 @@ def decide(text: str, username: str | None = None, product_hint: str = "", budge
     if mood == "issue":
         lead = _join(lead, random.choice(brain.MOOD_LEADS["issue"]))
 
+    by_id = {x.get("id"): x for x in its}
+    sit = dialog.situation(text, trade, (a["intent"] or {}).get("id"))       # «واریز کردم»، «سفارشم کجاست»، «گرونه»: پیش از هر جستجوی کالا
+    if sit in dialog.HUMAN:
+        body = dialog.LEADS[sit] if sit != "visit" else _join(dialog.LEADS[sit], _hours_text(text) if dialog.day_in(text) else "")
+        return "handoff", _join(lead, body), "purchase" if sit in ("paid", "visit") else "support" if sit == "order" else "other", \
+            1.0, f"{dialog.REASONS[sit]}: {text[:120]}"
+    if sit == "decline":
+        return "reply", _join(lead, brain.say("no")), "thanks", 1.0, ""
+    if sit == "advise":                        # مشاوره‌ی گام‌به‌گام دکمه می‌خواهد؛ در دایرکت با فروشنده‌ی هوشمند یا همکار
+        return None
+    if sit == "restock":                       # همین حالا موجود است؟ اول همان را بگو
+        q = catalog.parse(text, a["product"]) if _catalog_ready() else {}
+        cat = _catalog_reply(text, a["product"], who=log_who) if q.get("model") and catalog.search(q) else None
+        if cat:
+            return "reply", _join(lead, cat), "availability", 1.0, ""
+    if by_id.get(dialog.INTENT.get(sit, "")):
+        body, act = _render(by_id[dialog.INTENT[sit]], text, a["product"], name)
+        if body:
+            return act, _join(lead, body), "availability" if sit == "restock" else "other", 1.0, \
+                (f"{by_id[dialog.INTENT[sit]].get('button', '')}: {text[:120]}" if act == "handoff" else "")
+    if mood != "issue":
+        inst = _installment_reply(text, a["product"])
+        if inst:
+            return "reply", _join(lead, inst), "installment", 1.0, ""
+    if hinted and mood != "issue" and _catalog_ready():        # «باتریش چنده؟»، «رنگ دیگه؟»، «دوربینش خوبه؟»
+        ans = dialog.follow_text(text, a["product"])
+        if ans:
+            return "reply", _join(lead, ans), "availability", 1.0, ""
+
     # مشخصات، رنگ‌ها، حافظه‌ها و سال عرضه‌ی هر محصول اپل (همان مسیر ربات تلگرام)
     if mood != "issue":
         rs = apple_db.spec_question(text)
         if rs:
             ks = specs.find_models(text)
-            body = (specs.compare_text(ks) if len(rs) >= 2 and len(ks) >= 2 else
+            facts_ = dialog.fact_lines(rs[0], text) if len(rs) == 1 else []     # فقط همان چیزی که پرسیده، نه کل کارت
+            body = (f"📱 {rs[0].get('name_fa') or rs[0]['name']}\n" + "\n".join(facts_) if facts_ else
+                    specs.compare_text(ks) if len(rs) >= 2 and len(ks) >= 2 else
                     apple_db.compare(rs, html=False) if len(rs) >= 2 else apple_db.card(rs[0], html=False))
             return "reply", _join(lead, _plain(body)), "other", 1.0, ""
 
-    by_id = {x.get("id"): x for x in its}
     if by_id.get("i_other") and brain.product(text).startswith(INACTIVE_BRANDS):
         body, act = _render(by_id["i_other"], text, a["product"], name)
         return act, _join(lead, body), "other", 1.0, ""
 
     if _catalog_ready():
         q = _with_budget(catalog.parse(text, a["product"]), budget)
-        if catalog.wants_catalog(text, q, (a["intent"] or {}).get("id"), HAVE_RX, LIST_RX):   # قاعده‌ی مشترک با تلگرام
+        iid = (a["intent"] or {}).get("id")
+        if hinted and not LIST_RX.search(brain.norm(text)):       # مدل فقط از گفتگو یا پست معلوم است
+            wants = bool(a["rest"]) and (dialog.follow_query(text, a["product"], iid) is not None or
+                                         dialog.hinted_search(text, q, iid, HAVE_RX))
+        else:
+            wants = catalog.wants_catalog(text, q, iid, HAVE_RX, LIST_RX)   # قاعده‌ی مشترک با تلگرام
+        if wants:
             cat = _catalog_reply(text, a["product"], budget, who=log_who)
             if cat:
                 return "reply", _join(lead, cat), "price", 1.0, ""

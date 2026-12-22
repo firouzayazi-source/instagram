@@ -301,8 +301,8 @@ def parse(text, product="", alias=None):
         q["battery"] = int(m.group(1))
     if _has(t, CHEAP):
         q["sort"] = "cheap"
-    elif _has(t, DEAR):
-        q["sort"] = "dear"
+    elif _has(t, DEAR) and not re.search(r"بهترین.*(?:برای|واسه)|(?:برای|واسه).*بهترین", t):
+        q["sort"] = "dear"        # «بهترین گوشی برای عکاسی» مشاوره می‌خواهد، نه لیست گران‌ترین‌ها
     for canon, words in ACCESSORY.items():
         if _has(t, words):
             q["acc"] = canon; break
@@ -402,6 +402,8 @@ def wants_catalog(text, q, intent_id, have_rx, list_rx):
         return False
     if list_rx.search(n):
         return True
+    if re.search(r"(?:گرون|گران|ارزون|ارزان) ?ترین", n) and intent_id not in ("i_install", "i_compare"):
+        return True             # «ارزون‌ترین گوشی چنده» (معاوضه بالاتر کنار رفته)
     if any(k in q for k in ("color", "max", "min", "sort", "storage", "battery")):
         return intent_id not in ("i_install", "i_tradein", "i_compare")
     if q.get("model"):
