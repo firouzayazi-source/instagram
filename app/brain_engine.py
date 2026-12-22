@@ -413,7 +413,7 @@ def decide(text: str, username: str | None = None, product_hint: str = "", budge
         return "reply", _join(lead, brain.say("no")), "thanks", 1.0, ""
     if sit == "advise":                        # پیشنهادی از موجودی در نیامد. مشاوره‌ی گام‌به‌گام دکمه می‌خواهد؛ در دایرکت با فروشنده‌ی هوشمند یا همکار
         return None
-    if sit == "restock":                       # همین حالا موجود است؟ اول همان را بگو
+    if sit == "restock" and "خبر" not in brain.norm(text):                       # همین حالا موجود است؟ اول همان را بگو
         q = catalog.parse(text, a["product"]) if _catalog_ready() else {}
         cat = _catalog_reply(text, a["product"], who=log_who) if q.get("model") and catalog.search(q) else None
         if cat:
