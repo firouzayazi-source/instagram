@@ -22,6 +22,9 @@ import random
 import difflib
 from functools import lru_cache
 
+import concepts
+import lexicon
+
 # ════════════════════════════════════════════════
 #  نرمال‌سازی
 # ════════════════════════════════════════════════
@@ -502,6 +505,7 @@ def _key_forms_cached(key):
     for t in norm(key).split():
         f = {t}
         if t in SYNONYMS: f.add(SYNONYMS[t])
+        if lexicon.you(t): f.add(lexicon.you(t))
         if len(t) >= 3: f.add("~" + phon(t))        # شکل آوایی، جدا (با ~) تا با کلمه‌ی واقعی قاطی نشود
         out.append(frozenset(f))
     return tuple(out)
@@ -515,21 +519,28 @@ def _key_forms(key):
     return _key_forms_cached(key)
 
 
+# ریشه‌یابی از این کلمه‌ها موضوع دیگری می‌سازد: «سامانه» بانک سامان نیست
+_NOT_STEM = {"سامان"}
+
+
 @lru_cache(maxsize=50000)
 def _msg_forms(tok):
     """یک کلمه‌ی پیام → [(شکل, کیفیت)]."""
     out = [(tok, Q_EXACT)]
     if tok in SYNONYMS: out.append((SYNONYMS[tok], Q_EXACT))
+    you = lexicon.you(tok)
+    if you: out.append((you, Q_EXACT))          # «میخری» = «میخرین» = «میخرید»
     s = stem(tok)
-    if len(s) >= 3 and s != tok:
+    if len(s) >= 3 and s != tok and not (tok in lexicon.WORDS and s in _NOT_STEM):
         out.append((s, Q_STEM))
         if s in SYNONYMS: out.append((SYNONYMS[s], Q_STEM))
-    if tok not in SYNONYMS and len(tok) >= 4:
+    real = lexicon.known(tok)                   # کلمه‌ی درست غلط تایپی کلمه‌ی دیگری نیست
+    if tok not in SYNONYMS and len(tok) >= 4 and not real:
         # غلط تایپی یک کلمه‌ی هم‌معنی («محضول» ← «محصول» ← «محصولات»)
         for k, v in SYNONYMS.items():
             if keyboard_typo(tok, k) or (len(k) >= 4 and phon(k) == phon(tok)):
                 out.append((v, Q_FUZZY)); break
-    if len(tok) >= 3:
+    if len(tok) >= 3 and not real:
         out.append(("~" + phon(tok), Q_FUZZY))       # «اقصاط» ≈ «اقساط»
         if len(s) >= 3 and s != tok: out.append(("~" + phon(s), Q_FUZZY))
     return tuple(out)          # در حافظه نگه داشته می‌شود؛ تغییرناپذیر
@@ -548,6 +559,8 @@ def _tok_hit(kforms, msg):
         if len(kf) < 4 or kf[0] == "~":
             continue
         for forms in msg:
+            if lexicon.known(forms[0][0]):      # «ایراد» ایرپاد نیست، «برمیداشتی» هم «برمیداری» نیست
+                continue
             for w, _ in forms:
                 if len(w) >= 4 and w[0] != "~" and (sim(kf, w) >= FUZZY_MIN or keyboard_typo(kf, w)):
                     return Q_FUZZY
@@ -709,12 +722,13 @@ def spell(text, intents):
             out.append(TYPO_FIX[t]); continue
         if out and out[-1] in ("می", "نمی") and out[-1] + t in v:     # «می خوام» = «میخوام»
             out.append(t); continue
-        if t.startswith("نمی") and t[1:] in v:     # «نمیخوام» غلط تایپی «میخوام» نیست؛ منفی است
+        if t not in v and lexicon.known(t):        # «ندارم»، «نخورده»، «ساله»: کلمه‌ی درست است، نه غلط تایپی
             out.append(t); continue
         if len(t) < 3 or t in v or stem(t) in v or not re.search(r"[آ-ی]", t) or re.search(r"\d", t):
             out.append(t)
             continue
-        cands = [w for w in v if abs(len(w) - len(t)) <= 1 and len(w) >= 4
+        cands = [w for w in v if abs(len(w) - len(t)) <= 1 and len(w) >= 4 and w not in _MODEL_WORDS
+                 and t.startswith(("نمی", "می")) == w.startswith(("نمی", "می"))
                  # «دادم» غلطِ «دادن» و «بفرستم» غلطِ «بفرست» نیست: شناسه‌ی فعل معنی را عوض می‌کند (چه کسی)
                  and not (t.endswith("م") and t[:-1] in (w, w[:-1]))
                  and (keyboard_typo(t, w) or (len(t) >= 4 and phon(t) == phon(w)) or _indel(t, w)
@@ -724,6 +738,30 @@ def spell(text, intents):
             cands = best[:1] if sim(t, best[0]) > sim(t, best[1]) or keyboard_typo(t, best[0]) else []
         out.append(cands[0] if cands else t)
     return " ".join(out)
+
+
+SCATTERED = 0.8
+
+
+def _together(kforms, msg_forms):
+    """کلمه‌های کلیدواژه در پیام به همین ترتیب و کنار هم‌اند (با حداکثر یک کلمه فاصله)؟"""
+    n = len(msg_forms)
+    for i in range(n):
+        if not _tok_hit(kforms[0], msg_forms[i:i + 1]):
+            continue
+        j = i
+        for f in kforms[1:]:
+            j = next((k for k in range(j + 1, min(j + 3, n)) if _tok_hit(f, msg_forms[k:k + 1])), None)
+            if j is None:
+                break
+        if j is not None:
+            return True
+    return False
+
+
+# کلمه‌هایی که اگر تنها وجه مشترک پیام و «جمله‌ی نمونه» باشند چیزی را ثابت نمی‌کنند
+_PLAIN = frozenset(f for w in GENERIC | WEAK | {"ها", "هایی", "های", "بده", "بدید", "بدین", "بدم", "یکم", "جواب", "بهم", "برام", "کنید", "کنین",
+                                                "بفرستید", "بفرست", "جدید", "خوب"} for f in (w, stem(w)))
 
 
 def score_intent(item, msg_forms, msg_content):
@@ -744,6 +782,8 @@ def score_intent(item, msg_forms, msg_content):
             else:
                 # کلیدواژه‌ی چندکلمه‌ای دقیق‌تر است و وزن بیشتری می‌گیرد
                 s = (1.0 + 0.5 * (len(kf) - 1)) * min(hits)
+                if len(kf) > 2 and not _together(kf, msg_forms):
+                    s *= SCATTERED      # «خرید … هم دارید» با کلمه‌های پراکنده همان «خرید هم دارید» نیست
             if s > score or (s == score and len(norm(key)) > longest):
                 score, longest = s, len(norm(key))
     for ex in item.get("examples") or []:
@@ -753,10 +793,18 @@ def score_intent(item, msg_forms, msg_content):
         cover = len(ex_content & msg_content) / len(ex_content)
         if cover >= EXAMPLE_MIN:
             # «چه گوشی هایی دارید» فقط کلمه‌ی عمومی دارد؛ نباید از «گارانتیِ گوشی‌های شما» جلو بزند
-            plain = all(w in GENERIC or w in WEAK or stem(w) in GENERIC or w in ("ها", "هایی", "های") for w in ex_content)
-            score = max(score, 0.95 if plain else 1.0 + cover)
+            plain = all(w in _PLAIN for w in ex_content & msg_content)
+            score = max(score, (1.05 if cover == 1 else 0.95) if plain else 1.0 + cover)
             longest = max(longest, len(norm(ex)))
     return score, longest
+
+
+_COUNT = set(_NUM_WORDS) | set("یک دو سه چهار پنج شش شیش هفت هشت نه ده بیست سی نیم ربع حدودا تقریبا دقیقا دقیق حتما معمولا".split())
+_BROAD = {"i_price", "i_stock", "i_products"}     # «گوشی خودمو بیارم چند حساب میکنید» قیمت کالا نیست
+_TOPIC = {"i_install": "اقساط", "i_address": "ادرس", "i_hours": "ساعت کاری", "i_shipping": "ارسال", "i_warranty": "گارانتی",
+          "i_tradein": "معاوضه", "i_registry": "رجیستری", "i_discount": "تخفیف", "i_payment": "پرداخت", "i_return": "مرجوعی",
+          "i_genuine": "اصل", "i_about": "معتبر", "i_order": "ثبت سفارش", "i_human": "همکار"}
+CONCEPT_SCORE = 1.75     # بالاتر از کلیدواژه‌ی دوکلمه‌ای و نمونه‌ی نیمه‌جور، پایین‌تر از عبارت سه‌کلمه‌ای
 
 
 def match(text, intents):
@@ -764,6 +812,7 @@ def match(text, intents):
 
     خروجی: (نیت, امتیاز). در تساوی، نیتی که کلیدواژه‌ی بلندتری خورده
     برنده است — «گارانتی طلایی» بر «گارانتی» می‌چربد."""
+    text = concepts.sense(norm(text))
     msg_forms = token_forms(text)
     if not msg_forms:
         return None, 0.0
@@ -779,8 +828,24 @@ def match(text, intents):
         s, ln = score_intent(it, msg_forms, msg_content)
         if s >= MATCH_MIN and (s > best_score or (s == best_score and ln > best_len)):
             best, best_score, best_len = it, s, ln
-    if best is not None and best_score <= WEAK_SCORE and _only_have(text) and _unexplained(text):
+    # منظور بی‌کلیدواژه: بر یک کلیدواژه‌ی تک‌کلمه‌ای پیش‌فرض می‌چربد، نه بر عبارت دقیق یا جواب یادگرفته‌ی صاحب فروشگاه
+    off = concepts.offtopic(text)
+    if not off and (best is None or (best_score <= (2.0 if best.get("id") in _BROAD else CONCEPT_SCORE)
+                                     and str(best.get("id") or "").startswith("i_"))):
+        cid = concepts.find(text)
+        by = next((x for x in intents if x.get("id") == cid), None) if cid else None
+        if cid and by is None and cid in _TOPIC:        # صاحب فروشگاه برای این موضوع جواب خودش را ساخته و نیت پیش‌فرض کاشته نشده
+            by = match(_TOPIC[cid], intents)[0]
+        by = by if by and by.get("enabled", True) else None
+        if by is not None:
+            return by, max(best_score, CONCEPT_SCORE)
+    if off and best is not None and best_score <= 1.5 and str(best.get("id") or "").startswith("i_"):
         return None, 0.0
+    if best is not None and best_score <= WEAK_SCORE:
+        left = _unexplained(text)
+        # «چقدر دلم گرفته»، «کی وقت داری بریم بیرون»: کلمه‌ی کلی کنار حرفی که از فروشگاه نیست
+        if left and (_only_have(text) or (not product(text) and any(w not in vocab(intents) and w not in _COUNT and lexicon.known(w) for w in left))):
+            return None, 0.0
     return best, best_score
 
 

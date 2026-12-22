@@ -11,7 +11,7 @@
 """
 import hashlib, html, json, re, time
 import jdatetime
-import brain, specs
+import brain, concepts, lexicon, specs
 
 SITE = "https://stland.ir"
 API = SITE + "/wp-json/wc/store/v1/products"
@@ -234,8 +234,15 @@ _BATTERY = re.compile(r"باتری\S*\s*(?:سلامت\s*)?(?:بالای|بالا
 
 def _has(t, words):
     """کلمه (با پسوند محاوره‌ای مثل «مشکیش»، «ارزوناش»)؛ کلمه‌ی کوتاه فقط دقیق — «نو» نباید «نوبت» را بگیرد."""
-    return any(re.search(rf"(?<!\S){re.escape(w)}" + (r"\S{0,4}" if len(w) > 2 else "") + r"(?!\S)", t)
-               for w in words)
+    for w in words:
+        for m in re.finditer(rf"(?<!\S){re.escape(w)}" + (r"(\S{0,4})" if len(w) > 2 else "()") + r"(?!\S)", t):
+            # «پرواز» پرو نیست و «قابل» قاب نیست: خودش کلمه‌ی دیگری است
+            if not m.group(1) or m.group(0) not in lexicon.WORDS or m.group(1) in _TAILS:
+                return True
+    return False
+
+
+_TAILS = {"ی", "ه", "ها", "های", "تر", "ترین", "ش", "م", "ت", "شو", "ای", "ر"}
 
 
 _UNIT = r"\s*(?:میلیون|م(?!\S)|هزار|تومن|تومان|گیگ|گیگابایت|gb|درصد|٪)"
@@ -384,7 +391,7 @@ def search(q, family=False):
 
 
 # معاوضه یا فروش گوشی خود مشتری («۱۳ دارم ۵۰ روش بذارم»، «چند برمی‌دارید؟») — جستجوی کالا نیست
-TRADE_RX = re.compile(r"بر ?می ?دار(?:ید|ین|ی)\b|میخرید|می ?خرین|میخری\b|خرید (?:هم )?(?:دارید|دارین)|"
+TRADE_RX = re.compile(r"بر ?می ?دار(?:ید|ین|ی)\b|میخرید(?!ید|م|ی)|می ?خرین|میخری\b|خرید (?:هم )?(?:دارید|دارین)|"
                       r"روش (?:ب[ذز]ارم|می[ذز]ارم)|ب[ذز]ارم رو(?:ی|ش)|قیمت ?گذاری|امانی|عوض کنم|معاوضه|تعویض با|"
                       r"بفروشم|ارتقا (?:بدم|بدید|بدین)|رو بردارین|رو بردارید")
 # کلمه‌هایی که کنار «فقط اسم مدل» معنا عوض نمی‌کنند («من ۱۳ می‌خوام»، «مدل ۱۳ پرومکس»، «رییس ۱۷ پرو»)
@@ -404,14 +411,15 @@ def wants_catalog(text, q, intent_id, have_rx, list_rx):
     - مدل + «قیمت/دارید/می‌خوام…» یا فقط اسم مدل («۱۷ پرو مکس»): بله، مگر نیت محکم دیگری خورده باشد
     - «پرو مکس» یا لوازم جانبی بی‌مدل: فقط وقتی نیت دیگری نخورده"""
     n = brain.norm(text)
-    if TRADE_RX.search(n):
+    if TRADE_RX.search(n) or (concepts.offtopic(n) and not q.get("model")):
         return False
     if list_rx.search(n):
         return True
     if re.search(r"(?:گرون|گران|ارزون|ارزان) ?ترین", n) and intent_id not in ("i_install", "i_compare"):
         return True             # «ارزون‌ترین گوشی چنده» (معاوضه بالاتر کنار رفته)
     if any(k in q for k in ("color", "max", "min", "sort", "storage", "battery")):
-        return intent_id not in ("i_install", "i_tradein", "i_compare")
+        return intent_id not in ("i_install", "i_tradein", "i_compare") and \
+            not (intent_id in ("i_notify", "i_discount") and not q.get("model") and concepts.find(n) == intent_id)   # «هر وقت مشکیش رسید بهم بگید»، «دو تا بخرم ارزون‌تر میشه»
     if q.get("model"):
         rest = [w for w in q.get("rest", []) if w not in _BARE_OK]
         bare = not rest and len(n.split()) <= 6
