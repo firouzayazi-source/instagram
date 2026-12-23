@@ -32,6 +32,25 @@ def test_alert_once_after_sustained_failure_then_recovery():
         assert monitor.check_health(c, False, T0 + 5000) == []               # پل خاموش: هشداری نیست
 
 
+def test_alert_when_topics_vanish(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(config, "TG_DATA_DIR", str(tmp_path))
+    db.init()
+
+    def faq(n, at):
+        (tmp_path / "faq.json").write_text(json.dumps([{"id": f"i_{i}"} for i in range(n)]))
+        os.utime(tmp_path / "faq.json", (at, at))
+    with db.connect() as c:
+        faq(35, T0)
+        assert monitor.check_health(c, False, T0) == []
+        faq(33, T0 + 1)                                                       # حذف دستی یکی‌دو تا: بی هشدار
+        assert monitor.check_health(c, False, T0 + 1) == []
+        faq(2, T0 + 2)
+        out = monitor.check_health(c, False, T0 + 2)
+        assert len(out) == 1 and "۳۵" in out[0] and "دانش ربات" in out[0]
+        assert monitor.check_health(c, False, T0 + 3) == []                   # یک بار
+
+
 def test_funnel_and_digest(tmp_path, monkeypatch):
     tg = tmp_path / "tg"
     tg.mkdir()

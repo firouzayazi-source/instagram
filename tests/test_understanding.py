@@ -1,5 +1,6 @@
 """منظور پشت جمله، کلمه‌ی واقعی در برابر غلط تایپی، و حرف نامربوط (۲ دی ۱۴۰۵)."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -77,6 +78,49 @@ def test_scan_uses_the_servers_own_settings(tmp_path):
     out = subprocess.run([sys.executable, "tools/answer_check.py", "scan", str(tmp_path / "q.json"), "--faq", str(tmp_path / "faq.json")],
                          cwd=TG, capture_output=True, text=True, timeout=60).stdout
     assert "i_warranty" not in out
+
+
+REVIVE = """
+import asyncio, json, os, sys
+sys.path.insert(0, sys.argv[1])
+import logging; logging.disable(logging.CRITICAL)
+import bot as B
+async def go():
+    await B.init_db(); await B.load_settings(); await B.load_faq()
+    ids = [x["id"] for x in B.faq]
+    B.faq[:] = [x for x in B.faq if x["id"] != "i_invite"]          # حذف دستی بعد از برگشت
+    await B.save_faq(); B.settings["assistant_seed_v"] = 0; await B.save_settings()
+    await B.load_faq()
+    print(json.dumps([ids, [x["id"] for x in B.faq], B.settings.get("assistant_ids")]))
+asyncio.run(go()); sys.stdout.flush(); os._exit(0)
+"""
+
+
+def _revive(tmp_path, faq, seen):
+    (tmp_path / "faq.json").write_text(json.dumps(faq, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / "settings.json").write_text(json.dumps({"assistant_seed_v": 20, "assistant_seeded": True, "assistant_ids": seen}), encoding="utf-8")
+    env = {**os.environ, "BOT_TOKEN": "0:x", "ADMIN_ID": "1"}
+    out = subprocess.run([sys.executable, "-c", REVIVE, str(TG)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60).stdout
+    return json.loads(out.strip().splitlines()[-1])
+
+
+def test_lost_topics_come_back_once(tmp_path):
+    seen = sorted(set(re.findall(r'"id":"(i_\w+)"', (TG / "bot.py").read_text(encoding="utf-8"))))
+    mine = [{"id": "bP", "keys": ["قیمت"], "answer": "قیمت در سایت", "enabled": True}, {"id": "i_photo", "keys": ["عکس"], "answer": "متن خودم", "enabled": True}]
+    first, second, _ = _revive(tmp_path, mine, seen)
+    assert {"i_install", "i_warranty", "i_address", "i_shipping", "bP"} <= set(first)
+    assert "i_price" not in first                         # صاحب فروشگاه برای «قیمت» جواب خودش را دارد
+    saved = {x["id"]: x for x in json.loads((tmp_path / "faq.json").read_text(encoding="utf-8"))}
+    assert saved["i_photo"]["answer"] == "متن خودم" and saved["bP"]["answer"] == "قیمت در سایت"
+    assert "i_invite" not in second                       # حذف دستی بعد از آن محترم است
+    assert json.loads((tmp_path / "faq.before-revive.json").read_text(encoding="utf-8")) == mine
+
+
+def test_a_few_deleted_topics_stay_deleted(tmp_path):
+    ids = sorted(set(re.findall(r'"id":"(i_\w+)"', (TG / "bot.py").read_text(encoding="utf-8"))))
+    keep = [{"id": i, "keys": [f"کلید{n}"], "answer": "x", "enabled": True} for n, i in enumerate(ids) if i not in ("i_tradein", "i_android")]
+    first, _, _ = _revive(tmp_path, keep, ids)
+    assert "i_tradein" not in first and "i_android" not in first
 
 
 def test_catalog_word_is_not_a_prefix_of_another():

@@ -27,6 +27,7 @@ CHECKS = {comment_poll.STATUS_KEY: ("خوانش کامنت‌ها", STALE_AFTER,
           comment_poll.DM_STATUS_KEY: ("خوانش دایرکت‌ها", STALE_AFTER, True),
           "insights_stories": ("ذخیره‌ی آمار استوری", None, True),
           "backup_check": ("بکاپ شبانه", 30 * 3600, False)}      # tools/backup_check.py بعد از هر بکاپ
+FAQ_DROP = 5                        # این‌قدر موضوع یک‌جا کم شود، هشدار
 REMIND_AFTER = 2 * 3600             # یادآوری خرابی‌ای که هنوز برطرف نشده
 AUTH_RX = re.compile(r"\b190\b|session has been invalidated|validating access token|OAuthException", re.I)
 CONN_LOST = ("🔴 اتصال اینستاگرام قطع شد\n\nبرنامه الان نه کامنت‌ها و دایرکت‌ها را می‌بیند و نه جواب می‌دهد. "
@@ -74,6 +75,16 @@ def check_health(c, bridge_active: bool, now: float | None = None) -> list[str]:
                        "پیج سالم است توقف را بردارید (پنل ← بیشتر ← حساب، رمز و توقف اضطراری).")
     else:
         bs.clear()
+    # موضوع‌های ربات یک‌جا کم شد (۲ دی ۱۴۰۵: هفته‌ها فقط ۲ موضوع از ۳۵ تا مانده بود و هیچ‌کس خبر نداشت)
+    from . import brain_engine
+    faq = brain_engine._load_json("faq.json", None)
+    if isinstance(faq, list):
+        n, ks = len(faq), state.setdefault("knowledge", {})
+        if ks.get("peak", 0) - n >= FAQ_DROP:
+            out.append(f"⚠️ دانش ربات کم شد: از {fa(ks['peak'])} موضوع به {fa(n)}\n\nاگر خودتان پاکشان نکرده‌اید، ربات خیلی از "
+                       "سؤال‌ها را دیگر نمی‌فهمد. نسخه‌ی شب‌های قبل در /var/backups/igbot (tg-json) هست.")
+            ks["peak"] = n
+        ks["peak"] = max(n, ks.get("peak", 0))
     for key, (label, stale_after, bridge_only) in CHECKS.items():
         if lost and key in polls:
             state.get(key, {}).clear()      # همان هشدار «اتصال قطع شد» کافی است

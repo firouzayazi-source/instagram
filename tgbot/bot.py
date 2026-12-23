@@ -5902,7 +5902,8 @@ QUICK_INTENTS = ["i_price","i_install","i_advisor","i_human"]   # زیر سلا�
 # می‌شود؛ هر فیلدی که خودش نوشته دست‌نخورده می‌ماند. در کلیدواژه‌ها و
 # جمله‌های نمونه، فقط موردهای تازه اضافه می‌شوند — چیزی که ادمین پاک کرده
 # برنمی‌گردد. نیتی که ادمین حذف کرده هم دوباره ساخته نمی‌شود.
-SEED_VERSION = 20
+SEED_VERSION = 21
+LOST_MIN = 10      # این‌قدر نیت پیش‌فرض یک‌جا غایب باشد، حذف دستی نیست؛ گم شده‌اند
 
 # ── گسترش معنایی نیت‌ها (۲۷ آبان ۱۴۰۵): همان موضوع با کلمه‌های دیگر («چند میگیرین» = قیمت، «کم کم بدم» = اقساط).
 # فقط کلیدواژه و جمله‌ی نمونه؛ متن جواب‌ها دست نمی‌خورد. با SEED_VERSION تازه به faq.json سرور هم می‌رسد.
@@ -6040,6 +6041,13 @@ async def seed_intents():
              (_SEED_V1.keys() if settings.get("assistant_seeded") else ()))
     ours={d["id"] for d in DEFAULT_INTENTS}
     changed=False
+    # برگرداندن یک‌باره‌ی موضوع‌های گم‌شده (۲ دی ۱۴۰۵): روی سرور از ۳۵ نیت پیش‌فرض فقط ۲ تا مانده بود و چون «دیده شده»
+    # بودند هیچ نسخه‌ای برشان نمی‌گرداند؛ ربات حتی «قسط» را نمی‌فهمید. نیتی که بعد از این حذف شود برنمی‌گردد.
+    lost=[i for i in seen if i in ours and not faq_item(i)]
+    if len(lost)>=LOST_MIN and not settings.get("assistant_revived") and FAQ_FILE not in SHARED_FILES:
+        if not await _wj("faq.before-revive.json",faq): return          # بی نسخه‌ی پشتیبان دست نمی‌زنیم
+        seen-=set(lost); settings["assistant_revived"]=gregorian_now()
+        logger.warning(f"assistant: {len(lost)} نیت پیش‌فرض گم شده بود و برگشت: {' '.join(sorted(lost))}")
     for d in DEFAULT_INTENTS:
         it=faq_item(d["id"])
         if it:
