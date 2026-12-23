@@ -40,7 +40,7 @@ PARA_SCHEMA = {
 
 
 def _intents() -> list[dict]:
-    return [x for x in brain_engine.intents() if x.get("id") and x.get("enabled", True)]
+    return [x for x in brain_engine.intents() if x.get("id") and x.get("enabled", True) and not x.get("virtual")]
 
 
 def _catalog(its: list[dict]) -> list[dict]:

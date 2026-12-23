@@ -61,7 +61,18 @@ def _load_messages(path):
 async def main():
     mode, target, opt = _args()
     work = tempfile.mkdtemp(prefix="answer_check_")
-    if opt.get("--faq"): shutil.copy(opt["--faq"], os.path.join(work, "faq.json"))
+    if opt.get("--faq"):
+        shutil.copy(opt["--faq"], os.path.join(work, "faq.json"))
+        # همان وضع سرور: بی این، نیت‌های پیش‌فرضی که صاحب فروشگاه ندارد دوباره کاشته می‌شدند و سنجش چیزی را «فهمیده»
+        # می‌شمرد که ربات واقعی نمی‌فهمد (۲ دی ۱۴۰۵، «پولشو یکجا ندارم»)
+        here = os.path.dirname(os.path.abspath(opt["--faq"]))
+        try:
+            st = {k: v for k, v in json.load(open(os.path.join(here, "settings.json"), encoding="utf-8")).items() if k.startswith("assistant_")}
+            json.dump(st, open(os.path.join(work, "settings.json"), "w", encoding="utf-8"))
+        except (OSError, ValueError, AttributeError):
+            print("⚠️ settings.json کنار faq نبود: نیت‌های پیش‌فرض هم حساب می‌شوند و نتیجه از ربات واقعی بهتر دیده می‌شود", file=sys.stderr)
+        if os.path.exists(os.path.join(here, "data.json")):
+            shutil.copy(os.path.join(here, "data.json"), os.path.join(work, "data.json"))
     os.chdir(work)                      # فایل‌های داده‌ی ربات اینجا ساخته می‌شوند، نه در ریپو
     os.environ.setdefault("BOT_TOKEN", "0:check"); os.environ.setdefault("ADMIN_ID", "1")
     sys.path.insert(0, ROOT)

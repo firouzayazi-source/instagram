@@ -53,6 +53,32 @@ def test_owner_made_topic_without_default_intent():
     assert brain.match("پولشو یه جا ندارم چه راهی هست", its)[0] is mine
 
 
+OWNER = [{"id": "bT", "keys": ["گوشی کارکرده میخرید", "معاوضه"], "answer": "کارشناسی"}, {"id": "bP", "keys": ["قیمت"], "answer": "سایت"}]
+
+
+@pytest.mark.parametrize("faq,want", [
+    ([{"id": "bI", "keys": ["شرایط اقساط", "خرید قسطی"], "answer": "شرایط ما"}], "bI"),       # جواب خود صاحب فروشگاه
+    ([], "i_install"),                                                                        # هیچ: متن زنده‌ی بخش «شرایط اقساط»
+    ([{"id": "i_install", "keys": ["قسط"], "action": "section:3", "enabled": False}], None),  # خاموشش کرده
+    ([{"id": "bQ", "keys": ["چک برگشتی", "رنگ چک", "دسته چک گم شده", "مهلت چک"], "answer": "نه"}], "i_install")])
+def test_server_without_default_intents(faq, want):
+    """روی سرور بسیاری از نیت‌های پیش‌فرض نیستند؛ «پولشو یکجا ندارم» آن‌جا «متوجه نشدم» می‌گرفت."""
+    its = brain.with_sections(OWNER + faq, lambda k: k == "3")
+    for text in ("پولشو یکجا ندارم", "پولش رو یکجا ندارم", "قسط"):
+        assert (brain.match(brain.spell(text, its), its)[0] or {}).get("id") == want
+    assert brain.match("موبایلم رو میخوام نقد کنم", its)[0]["id"] == "bT"
+
+
+def test_scan_uses_the_servers_own_settings(tmp_path):
+    """سنجش نباید نیت‌های پیش‌فرضی را که سرور ندارد خودش اضافه کند."""
+    (tmp_path / "faq.json").write_text(json.dumps(OWNER, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / "settings.json").write_text(json.dumps({"assistant_seed_v": 999, "secret": "x"}), encoding="utf-8")
+    (tmp_path / "q.json").write_text(json.dumps([["گارانتی دارید", 1]], ensure_ascii=False), encoding="utf-8")
+    out = subprocess.run([sys.executable, "tools/answer_check.py", "scan", str(tmp_path / "q.json"), "--faq", str(tmp_path / "faq.json")],
+                         cwd=TG, capture_output=True, text=True, timeout=60).stdout
+    assert "i_warranty" not in out
+
+
 def test_catalog_word_is_not_a_prefix_of_another():
     assert "variant" not in catalog.parse("ساعت پرواز تهران مشهد کیه") and "acc" not in catalog.parse("قابل شما رو نداره")
 

@@ -802,9 +802,51 @@ def score_intent(item, msg_forms, msg_content):
 
 _COUNT = set(_NUM_WORDS) | set("یک دو سه چهار پنج شش شیش هفت هشت نه ده بیست سی نیم ربع حدودا تقریبا دقیقا دقیق حتما معمولا".split())
 _BROAD = {"i_price", "i_stock", "i_products"}     # «گوشی خودمو بیارم چند حساب میکنید» قیمت کالا نیست
-_TOPIC = {"i_install": "اقساط", "i_address": "ادرس", "i_hours": "ساعت کاری", "i_shipping": "ارسال", "i_warranty": "گارانتی",
-          "i_tradein": "معاوضه", "i_registry": "رجیستری", "i_discount": "تخفیف", "i_payment": "پرداخت", "i_return": "مرجوعی",
-          "i_genuine": "اصل", "i_about": "معتبر", "i_order": "ثبت سفارش", "i_human": "همکار"}
+# موضوع ← (بخش یا کار ربات، کلمه‌های خود موضوع). روی سرور بسیاری از نیت‌های پیش‌فرض (i_…) اصلاً نیستند: صاحب فروشگاه برای
+# همان موضوع جواب خودش را ساخته و نیت پیش‌فرض کاشته نمی‌شود. موضوع از روی همین‌ها به جواب خودش وصل می‌شود (۲ دی ۱۴۰۵).
+TOPIC = {"i_install": ("section:3", "قسط اقساط قسطی اقساطی"), "i_address": ("section:5", "ادرس لوکیشن نشانی"),
+         "i_phone": ("section:4", "تماس تلفن"), "i_site": ("section:2", "سایت"), "i_social": ("section:1", "اینستاگرام کانال"),
+         "i_hours": ("hours", "ساعت تعطیل"), "i_shipping": ("", "ارسال تیپاکس"), "i_warranty": ("", "گارانتی ضمانت"),
+         "i_tradein": ("", "معاوضه تعویض میخرید بفروشم"), "i_registry": ("", "رجیستر رجیستری"), "i_discount": ("", "تخفیف"),
+         "i_payment": ("", "پرداخت کارتخوان"), "i_return": ("", "مرجوع مرجوعی برگشت عودت"), "i_genuine": ("", "اصل اصالت تعمیری"),
+         "i_about": ("", "معتبر اعتماد"), "i_order": ("", "سفارش"), "i_human": ("human", "همکار ادمین"), "i_notify": ("notify", "خبر"),
+         "i_photo": ("", "عکس"), "i_software": ("", "ایکلود"), "i_condition": ("", "استوک کارکرده"), "i_owner": ("", "مدیر"),
+         "i_advisor": ("advisor", "مشاوره"), "i_accessory": ("", "جانبی شارژر")}
+
+
+def resolve(iid, intents):
+    """نیت این موضوع: خودش، یا جوابی که صاحب فروشگاه برای همان موضوع ساخته، یا None."""
+    it = next((x for x in intents if x.get("id") == iid), None)
+    if it or iid not in TOPIC:
+        return it if it and it.get("enabled", True) else None
+    action, words = TOPIC[iid]
+    words = {f for w in norm(words).split() for f in (w, SYNONYMS.get(w, w))}
+    best, top = None, 0.0
+    for x in intents:
+        if not x.get("enabled", True) or str(x.get("id") or "").startswith("i_"):
+            continue
+        if action and x.get("action") == action:
+            return x
+        keys = [{f for w in norm(k).split() for f in (w, SYNONYMS.get(w, w))} for k in x.get("keys") or []]
+        hit = [k for k in keys if k & words]
+        # همه‌ی کلیدواژه‌ها باید درباره‌ی همین موضوع باشند، نه یک سؤال دیگر که کلمه‌اش گذرا آمده؛ کلیدواژه‌ی کوتاه (خود موضوع) قوی‌تر است
+        s = len(hit) / len(keys) + (0.5 if any(len(k - words) <= 1 for k in hit) else 0) if hit else 0
+        if s > top:
+            best, top = x, s
+    return best if top >= 0.75 else None
+
+
+def with_sections(items, has_text):
+    """نیت‌های روشن، به‌اضافه‌ی بخش‌های زنده‌ی فروشگاه (اقساط، آدرس، تماس…) که هیچ سؤال آماده‌ای ندارند: جوابشان متن همان بخش است.
+    نیتی که صاحب فروشگاه خاموش کرده خاموش می‌ماند."""
+    out = [x for x in items if x.get("enabled", True)]
+    ids = {x.get("id") for x in items}
+    for iid, (action, words) in TOPIC.items():
+        if action.startswith("section:") and iid not in ids and has_text(action[8:]) and resolve(iid, out) is None:
+            out.append({"id": iid, "action": action, "keys": [words.split()[0]], "answer": "", "enabled": True, "virtual": True})
+    return out
+
+
 CONCEPT_SCORE = 1.75     # بالاتر از کلیدواژه‌ی دوکلمه‌ای و نمونه‌ی نیمه‌جور، پایین‌تر از عبارت سه‌کلمه‌ای
 
 
@@ -834,10 +876,7 @@ def match(text, intents):
     if not off and (best is None or (best_score <= (2.0 if best.get("id") in _BROAD else CONCEPT_SCORE)
                                      and str(best.get("id") or "").startswith("i_"))):
         cid = concepts.find(text)
-        by = next((x for x in intents if x.get("id") == cid), None) if cid else None
-        if cid and by is None and cid in _TOPIC:        # صاحب فروشگاه برای این موضوع جواب خودش را ساخته و نیت پیش‌فرض کاشته نشده
-            by = match(_TOPIC[cid], intents)[0]
-        by = by if by and by.get("enabled", True) else None
+        by = resolve(cid, intents) if cid else None
         if by is not None:
             return by, max(best_score, CONCEPT_SCORE)
     if off and best is not None and best_score <= 1.5 and str(best.get("id") or "").startswith("i_"):

@@ -73,7 +73,8 @@ def _load_json(name: str, default):
 
 def intents() -> list:
     faq = _load_json("faq.json", [])
-    return [x for x in faq if isinstance(x, dict) and x.get("enabled", True) and (x.get("answer") or x.get("action"))]
+    faq = [x for x in faq if isinstance(x, dict) and (x.get("answer") or x.get("action"))]
+    return brain.with_sections(faq, lambda k: bool(_section(k).strip())) if faq else []
 
 
 def available() -> bool:
@@ -390,7 +391,7 @@ def decide(text: str, username: str | None = None, product_hint: str = "", budge
     if gname in advice.REPAIR:                 # راهنمایی فوری، و همکار هم خبردار می‌شود
         return "handoff", _join(lead, gtext, advice.HANDOVER), "support", 1.0, f"مشکل فنی گوشی: {text[:120]}"
     if gname:
-        extra = _render(by_id["i_genuine"], text, a["product"], name)[0] if gname == "check" and by_id.get("i_genuine") else ""
+        extra = _render(brain.resolve("i_genuine", its), text, a["product"], name)[0] if gname == "check" and brain.resolve("i_genuine", its) else ""
         return "reply", _join(lead, gtext, extra), "support", 1.0, ""
     sit = "" if custom else dialog.situation(text, trade, (a["intent"] or {}).get("id"))       # «واریز کردم»، «سفارشم کجاست»، «گرونه»: پیش از هر جستجوی کالا
     own = custom or sit in dialog.HUMAN | {"human"}         # یادگرفته یا کار آدم: پیشنهاد خودکار جلویش را نگیرد
@@ -418,11 +419,12 @@ def decide(text: str, username: str | None = None, product_hint: str = "", budge
         cat = _catalog_reply(text, a["product"], who=log_who) if q.get("model") and catalog.search(q) else None
         if cat:
             return "reply", _join(lead, cat), "availability", 1.0, ""
-    if by_id.get(dialog.INTENT.get(sit, "")):
-        body, act = _render(by_id[dialog.INTENT[sit]], text, a["product"], name)
+    topic = brain.resolve(dialog.INTENT.get(sit, ""), its)
+    if topic:
+        body, act = _render(topic, text, a["product"], name)
         if body:
             return act, _join(lead, body), "availability" if sit == "restock" else "other", 1.0, \
-                (f"{by_id[dialog.INTENT[sit]].get('button', '')}: {text[:120]}" if act == "handoff" else "")
+                (f"{topic.get('button', '')}: {text[:120]}" if act == "handoff" else "")
     if mood != "issue":
         inst = _installment_reply(text, a["product"])
         if inst:

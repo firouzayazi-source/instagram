@@ -129,7 +129,10 @@ _RX = [(i, [re.compile(p) for p in need], [re.compile(p) for p in no]) for i, ne
 
 
 # کل پیام همین یک کلمه است (متن دکمه‌ها هم)
-_ALONE = {"سفارش": "i_order", "خرید": "i_order", "مشاوره": "i_advisor"}
+_ALONE = {"سفارش": "i_order", "خرید": "i_order", "مشاوره": "i_advisor",
+          # خود اسم موضوع: اگر جواب صاحب فروشگاه فقط کلیدواژه‌ی دوکلمه‌ای دارد («شرایط اقساط»)، «قسط» تنها هم به آن برسد
+          "قسط": "i_install", "اقساط": "i_install", "قسطی": "i_install", "اقساطی": "i_install", "ادرس": "i_address", "لوکیشن": "i_address",
+          "گارانتی": "i_warranty", "ارسال": "i_shipping", "تخفیف": "i_discount", "معاوضه": "i_tradein", "رجیستری": "i_registry"}
 
 
 @lru_cache(maxsize=20000)

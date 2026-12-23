@@ -70,7 +70,7 @@ def collect(c, now: float | None = None) -> dict:
         (since,))]
     intents = [{"id": x.get("id"), "title": x.get("button") or (x.get("keys") or [""])[0],
                 "keys": (x.get("keys") or [])[:6]}
-               for x in brain_engine.intents() if x.get("id") and x.get("enabled", True)]
+               for x in brain_engine.intents() if x.get("id") and x.get("enabled", True) and not x.get("virtual")]
     pairs = brain_engine._load_json("staff_pairs.json", [])
     staff = [{"question": p.get("q", ""), "staff_answer": p.get("a", "")} for p in (pairs if isinstance(pairs, list) else [])
              if isinstance(p, dict) and float(p.get("ts") or 0) > since][-40:]

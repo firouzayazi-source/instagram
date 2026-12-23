@@ -6063,7 +6063,11 @@ async def seed_intents():
         await save_faq(); logger.info(f"assistant: نیت‌های پیش‌فرض نسخه‌ی {SEED_VERSION}")
 
 def brain_intents():
-    return [x for x in faq if x.get("enabled",True)]
+    return brain.with_sections(faq,lambda k: bool(((responses or {}).get(k) or "").strip()))
+
+def topic_item(iid):
+    """نیت پیش‌فرض، یا جواب خود صاحب فروشگاه برای همان موضوع (نیت پیش‌فرض شاید روی این سرور نباشد)."""
+    return faq_item(iid) or brain.resolve(iid,brain_intents())
 
 # ── حافظه‌ی کوتاه گفت‌وگو (در حافظه؛ با ری‌استارت پاک می‌شود و اشکالی ندارد)
 brain_ctx: dict = {}      # uid → {"intent","ts","offer","offer_ts"}
@@ -8144,8 +8148,8 @@ async def _dialog_reply(update,ctx,msg,user,text,a,lead,mood,prod,c,dry):
         await _typing(ctx.bot,msg.chat_id)
         fix=gname in advice.REPAIR
         await msg.reply_text(_join(lead,gtext,advice.HANDOVER if fix else ""),reply_markup=main_menu())
-        if gname=="check" and faq_item("i_genuine"):
-            await run_intent(msg,faq_item("i_genuine"),user,ctx.bot,dry=dry,text=text,product=a["product"] or prod)
+        if gname=="check" and topic_item("i_genuine"):
+            await run_intent(msg,topic_item("i_genuine"),user,ctx.bot,dry=dry,text=text,product=a["product"] or prod)
         if fix and not dry: await forward_to_admin(update,ctx,ack=False,count=False)
         return True
     sit="" if custom else dialog.situation(text,c.get("intent")=="i_tradein" and time.time()-c.get("ts",0)<CTX_TTL,(a["intent"] or {}).get("id"))
@@ -8184,7 +8188,7 @@ async def _dialog_reply(update,ctx,msg,user,text,a,lead,mood,prod,c,dry):
         if q.get("model") and catalog.search(q):
             await run_intent(msg,price_item(),user,ctx.bot,lead=lead,dry=dry,text=text,product=own)
             return True
-    it=faq_item(dialog.INTENT.get(sit,""))
+    it=topic_item(dialog.INTENT.get(sit,""))
     if it and it.get("enabled",True):
         await _typing(ctx.bot,msg.chat_id)
         if (it.get("action") or "")=="human" and sit!="human":
