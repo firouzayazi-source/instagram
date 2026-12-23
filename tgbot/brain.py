@@ -622,7 +622,7 @@ def _indel(a, b):
 
 # ── فینگلیش ← فارسی (۲۸ آبان ۱۴۰۵): «gheymat 13 pro chande»، «aghsat darin»
 FINGLISH = {
-    "hello": "سلام", "hi": "سلام", "hey": "سلام", "thanks": "ممنون", "thx": "ممنون", "bye": "خداحافظ", "ok": "باشه",
+    "digipay": "دیجی پی", "digi": "دیجی", "hello": "سلام", "hi": "سلام", "hey": "سلام", "thanks": "ممنون", "thx": "ممنون", "bye": "خداحافظ", "ok": "باشه",
     "price": "قیمت", "warranty": "گارانتی", "salam": "سلام", "slm": "سلام", "mersi": "مرسی", "merci": "مرسی", "mamnon": "ممنون", "mamnoon": "ممنون",
     "khodafez": "خداحافظ", "khobi": "خوبی", "chetori": "چطوری",
     "gheymat": "قیمت", "gheimat": "قیمت", "qeymat": "قیمت", "geymat": "قیمت", "ghymat": "قیمت", "gheymatesh": "قیمتش",

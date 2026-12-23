@@ -123,6 +123,17 @@ def test_a_few_deleted_topics_stay_deleted(tmp_path):
     assert "i_tradein" not in first and "i_android" not in first
 
 
+def test_default_answers_match_the_owners_facts():
+    """متن‌هایی که صاحب پیج ۲ دی ۱۴۰۵ تأیید یا اصلاح کرد."""
+    code = "import os,sys,json;sys.path.insert(0,sys.argv[1]);import bot as B;print(json.dumps({d['id']:d.get('answer','') for d in B.DEFAULT_INTENTS}));sys.stdout.flush();os._exit(0)"
+    out = subprocess.run([sys.executable, "-c", code, str(TG)], env={**os.environ, "BOT_TOKEN": "0:x", "ADMIN_ID": "1"},
+                         capture_output=True, text=True, timeout=60).stdout
+    a = json.loads(out.strip().splitlines()[-1])
+    assert "دیجی‌پی" in a["i_payment"] and "دیجی‌پی" in a["i_snapppay"] and not any("اسنپ" in x for x in a.values())
+    assert a["i_return"].startswith("گوشی‌های کارکرده ۷ روز")
+    assert "فیروز ایازی" in a["i_owner"] and "سید" not in a["i_owner"]
+
+
 def test_catalog_word_is_not_a_prefix_of_another():
     assert "variant" not in catalog.parse("ساعت پرواز تهران مشهد کیه") and "acc" not in catalog.parse("قابل شما رو نداره")
 
