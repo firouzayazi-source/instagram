@@ -43,6 +43,7 @@ def norm(text):
     t = _EMOJI.sub(" ", t)
     t = _PUNCT.sub(" ", t)
     t = _REPEAT.sub(r"\1", t)
+    t = t.replace("چه قدر", "چقدر")
     t = re.sub(r"(?<=[\u0600-\u06ff])(?=[a-z\d])|(?<=[a-z\d])(?=[\u0600-\u06ff])", " ", t)   # «قیمتxs»، «سلام14مکس»
     return re.sub(r"\s+", " ", t).strip()
 

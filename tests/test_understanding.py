@@ -57,6 +57,18 @@ def test_catalog_word_is_not_a_prefix_of_another():
     assert "variant" not in catalog.parse("ساعت پرواز تهران مشهد کیه") and "acc" not in catalog.parse("قابل شما رو نداره")
 
 
+@pytest.mark.parametrize("text,want", [("ایفون", True), ("یه ایفون میخوام", True), ("یه ایفون 13 مکس با شرایطی که گفتم", True),
+                                       ("ایفونم رو", False), ("گوشیمو", False), ("مناسب ایفون 17", False)])
+def test_bare_iphone_shows_phones_not_accessories(text, want):
+    never = re.compile(r"(?!)")          # بی کمک «دارید/قیمت/لیست»
+    assert catalog.wants_catalog(text, catalog.parse(text), None, never, never) is want
+
+
+def test_budget_in_words():
+    q = catalog.parse("بیست میلیون")
+    assert q["min"] < 20_000_000 < q["max"]
+
+
 def test_concept_ids_exist():
     src = (TG / "bot.py").read_text(encoding="utf-8")
     assert not [i for i, *_ in concepts.RULES if f'"{i}"' not in src]

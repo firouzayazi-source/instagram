@@ -456,7 +456,7 @@ Xs قیمت میدین؟	catalog|i_price
 xs پلمپ رجیستر شده 256 چند	catalog|i_price|i_registry
 ایفون ۷ پلاس دارید	catalog|i_stock
 15 پرو را نشون بده	catalog
-همونو نشون بده	catalog|dym|unknown
+همونو نشون بده	catalog|i_photo|dym|unknown
 صدی چند؟	i_install
 12 ماه اقساط میدین	i_install
 20ملیون	catalog
@@ -576,3 +576,18 @@ Xs max	catalog
 شما اکانت هم فعال میکنید	human
 ۱۳ پرو با سلامت باتری بالای ۹۰ دارید	catalog
 آیفون ۱۳ مشکی ۱۲۸	catalog
+ایفون	catalog
+یه ایفون میخوام	catalog
+الان ایفون نرمال دارین	catalog
+یه ایفون 13 مکس با همون شرایطی که گفتم	catalog
+آیفون ایر	catalog
+سی میلیون	catalog
+حدودا چقد ورمیدارید سالمه	i_tradein
+سفارش	i_order
+گوشی رو بیارم پیشتون	i_address
+میشه بیشتر راهنماییم کنید	i_help
+همین رو نشونم بده	i_photo
+چیکار باید بکنم	human
+همه مراحل رو انجام دادم مرحله آخر نشد	human
+آپدیت رو حتما باید انجام بدم	human
+یه گوشی تمیز بی خط و خش میخوام	i_condition|catalog|i_advisor

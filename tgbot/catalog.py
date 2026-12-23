@@ -224,6 +224,9 @@ def _num_toman(s, unit=""):
     return int(n * 1_000_000) if n < 10_000 else int(n)
 
 
+# «بیست میلیون»، «صد تومن»: بودجه با حروف
+_TENS = {"بیست": 20, "سی": 30, "چهل": 40, "پنجاه": 50, "شصت": 60, "هفتاد": 70, "هشتاد": 80, "نود": 90, "صد": 100, "دویست": 200}
+_TENS_RX = re.compile(rf"(?<!\S)({'|'.join(_TENS)})(?= (?:میلیون|ملیون|تومن|تومان|م)(?!\S))")
 _PRICE_MAX = re.compile(r"(?:زیر|کمتر از|کمتر|تا|حداکثر|ارزونتر از|ارزانتر از|نهایتا|ماکزیمم)\s*"
                         r"(\d+(?:\.\d+)?)\s*(میلیون|م|هزار|تومن|تومان)?")
 _PRICE_MIN = re.compile(r"(?:بالای|بالاتر از|بیشتر از|حداقل|از)\s*(\d+(?:\.\d+)?)\s*(میلیون|م|هزار)")
@@ -265,7 +268,7 @@ def parse(text, product="", alias=None):
     text = re.sub(r"(گارد|قاب|گلس|کاور)(?=(?:آ|ا)یفون)", r"\1 ", text or "")     # «گاردایفون ۷»
     text = re.sub(r"(?i)(iphone|ایفون|آیفون)(?=\d)", r"\1 ", text)        # «iphone13» = «iphone 13»
     text = re.sub(r"(?i)(\d)\s*(gb|tb)\b", lambda m: m.group(1) + (" گیگ" if m.group(2).lower() == "gb" else " ترا"), text)
-    t = " " + brain.norm(text).replace("ارزون ترین", "ارزونترین").replace("گرون ترین", "گرونترین") \
+    t = " " + _TENS_RX.sub(lambda m: str(_TENS[m.group(1)]), brain.norm(text)).replace("ارزون ترین", "ارزونترین").replace("گرون ترین", "گرونترین") \
         .replace("ارزان ترین", "ارزانترین").replace("دست دوم", "دستدوم").replace("دسته دوم", "دستدوم") \
         .replace("پرو مکس", "پرومکس").replace("ملیون", "میلیون") + " "
     q = {}
@@ -391,7 +394,7 @@ def search(q, family=False):
 
 
 # معاوضه یا فروش گوشی خود مشتری («۱۳ دارم ۵۰ روش بذارم»، «چند برمی‌دارید؟») — جستجوی کالا نیست
-TRADE_RX = re.compile(r"بر ?می ?دار(?:ید|ین|ی)\b|میخرید(?!ید|م|ی)|می ?خرین|میخری\b|خرید (?:هم )?(?:دارید|دارین)|"
+TRADE_RX = re.compile(r"(?<!\S)ور ?می ?دار(?:ید|ین|ی)\b|بر ?می ?دار(?:ید|ین|ی)\b|میخرید(?!ید|م|ی)|می ?خرین|میخری\b|خرید (?:هم )?(?:دارید|دارین)|"
                       r"روش (?:ب[ذز]ارم|می[ذز]ارم)|ب[ذز]ارم رو(?:ی|ش)|قیمت ?گذاری|امانی|عوض کنم|معاوضه|تعویض با|"
                       r"بفروشم|ارتقا (?:بدم|بدید|بدین)|رو بردارین|رو بردارید")
 # کلمه‌هایی که کنار «فقط اسم مدل» معنا عوض نمی‌کنند («من ۱۳ می‌خوام»، «مدل ۱۳ پرومکس»، «رییس ۱۷ پرو»)
@@ -401,6 +404,9 @@ _BARE_OK = {"می", "خوام", "میخوام", "میخواستم", "من", "م�
 STRONG_OTHER = {"i_install", "i_tradein", "i_compare", "i_specs", "i_appleid", "i_other", "i_android", "i_human",
                 "i_address", "i_hours", "i_return", "i_warranty", "i_shipping", "i_owner", "i_software", "i_notify",
                 "i_photo"}
+
+
+_PHONE_ASK = re.compile(r"(?<!\S)(?:ایفون|یه|یک|هم)(?!\S)")
 
 
 def wants_catalog(text, q, intent_id, have_rx, list_rx):
@@ -425,6 +431,11 @@ def wants_catalog(text, q, intent_id, have_rx, list_rx):
         bare = not rest and len(n.split()) <= 6
         if (have_rx.search(n) or bare) and intent_id not in STRONG_OTHER:
             return True
+    if not intent_id and not concepts.MINE_RX.search(n) and "مناسب" not in n and _PHONE_ASK.search(n) and len(n.split()) <= 12:
+        if q.get("model"):
+            return True             # «یه ایفون ۱۳ مکس با ویژگی‌هایی که گفتم»، «یه ۱۲ هم بود»
+        if q.get("phone") and not [w for w in q.get("rest", []) if w not in _BARE_OK]:
+            return True             # «ایفون میخوام»، «الان ایفون معمولی دارین»: گوشی‌های موجود (پیش‌تر با «ایرفون» اشتباه می‌شد)
     if any(k in q for k in ("variant", "acc")):
         return not intent_id or intent_id in ("i_price", "i_stock", "i_accessory")
     return False
