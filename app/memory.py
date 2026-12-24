@@ -3,6 +3,7 @@
 «۱۲۰ تومن دارم» و چند پیام بعد «دوربینش خوب باشه» — ربات بودجه را یادش است و دوباره نمی‌پرسد؛
 «۱۳ پرو مکس چنده؟» و بعد «ثبت سفارش» — سفارش برای همان مدل شروع می‌شود. بعد از MAX_AGE فراموش می‌شود.
 """
+import json
 import re
 import time
 
@@ -49,6 +50,22 @@ def recall(c, uid: str, max_age: float = MAX_AGE) -> dict:
     if not r or time.time() - r["updated_at"] > max_age:
         return {}
     return {"product": r["product"], "budget": r["budget"]}
+
+
+def focus(c, uid: str) -> dict:
+    """موضوع گفتگو: گوشی‌هایی که حرفشان است و آخرین سؤال (tgbot/focus.py)."""
+    r = c.execute("SELECT focus FROM conv_memo WHERE user_id=?", (uid,)).fetchone()
+    try:
+        return brain_engine.conv_focus.fresh(json.loads(r["focus"])) if r and r["focus"] else {}
+    except ValueError:
+        return {}
+
+
+def save_focus(c, uid: str, st: dict) -> None:
+    """مدل و بودجه‌ی قبلی و زمانشان دست نمی‌خورد (updated_at سن همان‌هاست)."""
+    if st:
+        c.execute("INSERT INTO conv_memo(user_id,updated_at,focus) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET focus=excluded.focus",
+                  (uid, time.time(), json.dumps(st, ensure_ascii=False)))
 
 
 def trading(c, uid: str) -> bool:

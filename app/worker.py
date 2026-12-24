@@ -430,9 +430,14 @@ async def handle_ai(ig, row, c, payload, inc: Incoming) -> str:
     trade = inc.channel == "dm" and memory.trading(c, inc.user_id)
     if memory.note(memo):
         notes.append(memory.note(memo))
-    d = await ai.decide(c, channel=inc.channel, text=inc.text, user_id=inc.user_id, username=username, event_id=row["id"],
+    st = memory.focus(c, inc.user_id) if inc.channel == "dm" else None
+    if st is not None and (line := memory.brain_engine.conv_focus.note(st)):
+        notes.append(line)
+    d = await ai.decide(c, channel=inc.channel, text=inc.text, user_id=inc.user_id, username=username, event_id=row["id"], focus=st,
                         note="\n".join(notes), s=s, product_hint=mnote.get("product", "") or memo.get("product", ""),
                         budget=memo.get("budget", 0), trade=trade, prev=inc.prev_product)
+    if st is not None:
+        memory.save_focus(c, inc.user_id, st)
     crm.auto_tag(c, crm.cid("ig", inc.user_id), d.intent)
     if d.action == "ignore" or (d.action == "skip" and d.skip_reason == "emoji"):
         return "ignored"

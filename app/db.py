@@ -309,6 +309,7 @@ def init(path: str | None = None) -> None:
 
 # ستون‌هایی که بعد از ساخت جدول اضافه شده‌اند؛ پایگاه داده‌ی قدیمی بی‌خطر ارتقا می‌یابد
 _COLUMNS = {
+    "conv_memo": {"focus": "TEXT NOT NULL DEFAULT ''"},       # موضوع گفتگو (tgbot/focus.py)، JSON
     "products": {"source": "TEXT NOT NULL DEFAULT ''", "url": "TEXT NOT NULL DEFAULT ''"},
     "comments": {"hidden": "INTEGER NOT NULL DEFAULT 0", "hidden_reason": "TEXT NOT NULL DEFAULT ''"},
     "messages": {"sender": "TEXT NOT NULL DEFAULT ''"},   # پیام بیرونی: bot | admin

@@ -26,6 +26,7 @@ import advice  # noqa: E402  (tgbot/advice.py: راهنمای آفلاین خر�
 import appleid  # noqa: E402  (tgbot/appleid.py)
 import brain  # noqa: E402  (tgbot/brain.py)
 import catalog  # noqa: E402  (tgbot/catalog.py)
+import focus as conv_focus  # noqa: E402  (tgbot/focus.py: موضوع گفتگو)
 import dialog  # noqa: E402  (tgbot/dialog.py: موقعیت‌ها و سؤال‌های ادامه‌دار)
 import specs  # noqa: E402  (tgbot/specs.py)
 
@@ -147,12 +148,17 @@ def _price_list(limit: int = 14) -> str | None:
     return "📋 مدل‌های موجود امروز:\n" + "\n".join(rows) + more + f"\n\nاسم مدل رو بنویسید تا جزئیاتش رو بفرستم 🙂 لیست کامل: {SITE}"
 
 
-def _catalog_reply(text: str, product: str, budget: int = 0, who: str | None = None) -> str | None:
+def _catalog_reply(text: str, product: str, budget: int = 0, who: str | None = None, focus: dict | None = None) -> str | None:
     """جستجوی کالا در فهرست سایت؛ None اگر پیام جستجوی کالا نبود."""
     q = _with_budget(catalog.parse(text, product), budget)
     if not q or not catalog.is_search(q):     # فقط کلمه‌ی ناشناخته («هزینه‌ش چقدر میشه؟»): همه‌ی کالاها جوابش نیست
-        return _price_list() if LIST_RX.search(brain.norm(text)) else None
+        out = _price_list() if LIST_RX.search(brain.norm(text)) else None
+        if out and focus is not None:
+            conv_focus.show(focus, [])          # لیست کامل: حرف مدل قبلی تمام شد
+        return out
     res = catalog.search(q)
+    if focus is not None:
+        conv_focus.show(focus, res)
     what = catalog.describe(q) or "این مورد"
     if q.get("model") or q.get("variant") or q.get("acc"):
         log_search(catalog.describe(q), bool(res), who)
@@ -164,6 +170,8 @@ def _catalog_reply(text: str, product: str, budget: int = 0, who: str | None = N
         return f"موجودی‌های {what}:\n\n" + "\n\n".join(lines) + more + (f"\n\n{hint}" if hint else "")
     near = catalog.search(q, family=True) if q.get("model") else []
     if near:
+        if focus is not None:
+            conv_focus.show_near(focus, near[:2], q.get("model", ""))
         return (f"الان {what} موجود نداریم 🙏 گزینه‌های نزدیک:\n\n" +
                 "\n\n".join(_item_line(x, link=(i == 0)) for i, x in enumerate(near[:2])))
     return f"الان {what} موجود نداریم 🙏 لیست به‌روز همه‌ی موجودی‌ها: {SITE}"
@@ -350,12 +358,42 @@ def _installment_reply(text: str, product: str) -> str:
     return _plain(catalog.installment_html(x, cfg)) if x else ""
 
 
-def decide(text: str, username: str | None = None, product_hint: str = "", budget: int = 0, log_who: str | None = None,
-           trade: bool = False, prev: str = ""):
+def _focus_reply(text: str, st: dict, a: dict, its: list, lead: str, name: str):
+    """جواب از روی موضوع گفتگو، همان قاعده‌ی ربات تلگرام؛ None اگر حرف تازه‌ای است."""
+    from . import facts
+    iid = (a["intent"] or {}).get("id") or ""
+    tid = conv_focus.follow_topic(text, st, iid, float(a["score"] or 0))
+    if tid in conv_focus.TO_HUMAN:
+        return "handoff", _join(lead, conv_focus.EXACT), _INTENT.get(tid, "other"), 1.0, f"سؤال دقیق‌تر درباره‌ی {tid}: {text[:120]}"
+    r = conv_focus.answer(text, st, facts.installment_cfg(), iid, install=True) if tid == "i_install" and _catalog_ready() else None
+    top = brain.resolve(tid, its)
+    if top and not r:
+        body, act = _render(top, text, a["product"], name)
+        if body:
+            return act, _join(lead, body), _INTENT.get(top.get("id"), "other"), 1.0, f"{top.get('id')}: {text[:120]}" if act == "handoff" else ""
+    r = r or conv_focus.answer(text, st, facts.installment_cfg(), iid, install=iid == "i_install") if _catalog_ready() else None
+    if not r or r.get("buy"):            # «همینو میخوام» در دایرکت مال گفتگوی سفارش است (app/orders.py)
+        if not r:
+            conv_focus.wait(st, text)
+        return None
+    return "reply", _join(lead, _plain(r["text"])), "installment" if r.get("kind") == "install" else "availability", 1.0, ""
+
+
+def decide(text: str, *args, focus: dict | None = None, **kw):
+    """تصمیم موتور فهم (_decide)، و نگه داشتن موضوع گفتگو وقتی مشتری چند مدل را با هم نام برده."""
+    r = _decide(text, *args, focus=focus, **kw)
+    if r and focus is not None:
+        conv_focus.show_named(focus, text)
+    return r
+
+
+def _decide(text: str, username: str | None = None, product_hint: str = "", budget: int = 0, log_who: str | None = None,
+           trade: bool = False, prev: str = "", focus: dict | None = None):
     """تصمیم موتور فهم: (action، reply، intent، score، handoff_reason) یا None اگر محکم نفهمید.
     product_hint: محصولِ پست، استوری یا پیام‌های قبلی (وقتی خود پیام مدل را نگفته).
     prev: مدلی که پیش از این پیام حرفش بود («با ۱۴ پرو چه فرقی داره؟»).
-    trade: پیام‌های قبلی همین مشتری درباره‌ی معاوضه‌ی گوشی خودش بوده."""
+    trade: پیام‌های قبلی همین مشتری درباره‌ی معاوضه‌ی گوشی خودش بوده.
+    focus: موضوع گفتگو (tgbot/focus.py)؛ همین‌جا به‌روز می‌شود و صداکننده نگهش می‌دارد."""
     its = intents()
     if not its:
         return None
@@ -395,6 +433,10 @@ def decide(text: str, username: str | None = None, product_hint: str = "", budge
         return "reply", _join(lead, gtext, extra), "support", 1.0, ""
     sit = "" if custom else dialog.situation(text, trade, (a["intent"] or {}).get("id"))       # «واریز کردم»، «سفارشم کجاست»، «گرونه»: پیش از هر جستجوی کالا
     own = custom or sit in dialog.HUMAN | {"human"}         # یادگرفته یا کار آدم: پیشنهاد خودکار جلویش را نگیرد
+    if focus is not None and not own and sit not in ("decline", "trade") and mood != "issue" and len(brain.clauses(raw)) <= 1:
+        r = _focus_reply(text, focus, a, its, lead, name)
+        if r:
+            return r
     many = _many(raw, its, a["product"], by_id, name) if mood != "issue" and not own else None
     if many:
         return many[0], _join(lead, many[1]), "price", 1.0, ("پیام چندسؤالی: " + text[:120]) if many[0] == "handoff" else ""
@@ -416,12 +458,14 @@ def decide(text: str, username: str | None = None, product_hint: str = "", budge
         return None
     if sit == "restock" and "خبر" not in brain.norm(text):                       # همین حالا موجود است؟ اول همان را بگو
         q = catalog.parse(text, a["product"]) if _catalog_ready() else {}
-        cat = _catalog_reply(text, a["product"], who=log_who) if q.get("model") and catalog.search(q) else None
+        cat = _catalog_reply(text, a["product"], who=log_who, focus=focus) if q.get("model") and catalog.search(q) else None
         if cat:
             return "reply", _join(lead, cat), "availability", 1.0, ""
     topic = brain.resolve(dialog.INTENT.get(sit, ""), its)
     if topic:
         body, act = _render(topic, text, a["product"], name)
+        if body and focus is not None:
+            conv_focus.topic(focus, topic.get("id") or "")
         if body:
             return act, _join(lead, body), "availability" if sit == "restock" else "other", 1.0, \
                 (f"{topic.get('button', '')}: {text[:120]}" if act == "handoff" else "")
@@ -458,7 +502,7 @@ def decide(text: str, username: str | None = None, product_hint: str = "", budge
         else:
             wants = catalog.wants_catalog(text, q, iid, HAVE_RX, LIST_RX)   # قاعده‌ی مشترک با تلگرام
         if wants:
-            cat = _catalog_reply(text, a["product"], budget, who=log_who)
+            cat = _catalog_reply(text, a["product"], budget, who=log_who, focus=focus)
             if cat:
                 return "reply", _join(lead, cat), "price", 1.0, ""
 
@@ -477,6 +521,8 @@ def decide(text: str, username: str | None = None, product_hint: str = "", budge
         body, act = _render(it, text, a["product"], name)
         if not body:
             return None
+        if focus is not None:
+            conv_focus.topic(focus, it.get("id") or "")
         return act, _join(lead, body), _INTENT.get(it.get("id"), "other"), float(a["score"] or 0), \
             (f"{it.get('id')}: {text[:120]}" if act == "handoff" else "")
 

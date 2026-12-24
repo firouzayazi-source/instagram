@@ -8,6 +8,7 @@ import apple_db    # دانشنامه‌ی همه‌ی محصولات اپل (م
 import tradein     # تخمین اولیه‌ی قیمت گوشی کارکرده‌ی مشتری با جدول صاحب فروشگاه
 import profanity   # تشخیص فحش و توهین
 import advice      # راهنمای آفلاین خرید و مشکل‌های رایج (مشترک با اینستاگرام)
+import focus       # موضوع گفتگو: گوشی‌هایی که حرفشان است (مشترک با اینستاگرام)
 import dialog      # موقعیت‌ها و سؤال‌های ادامه‌دار (مشترک با اینستاگرام)
 import catalog     # لیست کالای زنده از سایت (stland.ir)
 import sitepages   # صفحه‌ها و نوشته‌های سایت برای جواب آفلاین (به‌جز کالا)
@@ -722,6 +723,7 @@ async def init_db():
         CREATE TABLE IF NOT EXISTS searches(
             ts TEXT,user_id INTEGER,q TEXT,found INTEGER);
         CREATE INDEX IF NOT EXISTS idx_srch_ts ON searches(ts);
+        CREATE TABLE IF NOT EXISTS conv_focus(user_id INTEGER PRIMARY KEY,state TEXT,ts REAL);
         CREATE TABLE IF NOT EXISTS waitlist(
             user_id INTEGER,product TEXT,ts TEXT,
             PRIMARY KEY(user_id,product));
@@ -6081,7 +6083,37 @@ def topic_item(iid):
 # ── حافظه‌ی کوتاه گفت‌وگو (در حافظه؛ با ری‌استارت پاک می‌شود و اشکالی ندارد)
 brain_ctx: dict = {}      # uid → {"intent","ts","offer","offer_ts"}
 human_until: dict = {}    # uid → تا کِی گفت‌وگو دست همکار است
-CTX_TTL, OFFER_TTL, HUMAN_TTL = 15*60, 10*60, 60*60
+CTX_TTL, OFFER_TTL, HUMAN_TTL = 6*3600, 10*60, 60*60     # مدل گفتگو ۶ ساعت می‌ماند (قبلاً ۱۵ دقیقه)، مثل دایرکت
+
+# ── موضوع گفتگو (focus.py): گوشی‌هایی که حرفشان است، از اولین پیام تا آخرین؛ با ری‌استارت هم می‌ماند
+_focus: dict = {}         # uid → state
+_focus_saved: dict = {}
+
+async def focus_of(uid):
+    if uid not in _focus:
+        st={}
+        try:
+            async with db.execute("SELECT state FROM conv_focus WHERE user_id=?",(uid,)) as c: r=await c.fetchone()
+            if r: st=json.loads(r[0])
+        except Exception as e: logger.debug(f"focus load: {e}")
+        if len(_focus)>3000: _focus.pop(next(iter(_focus)))
+        _focus.setdefault(uid,st)
+    _focus[uid]=focus.fresh(_focus[uid])
+    if not _focus[uid]: _focus[uid]={}
+    return _focus[uid]
+
+async def focus_save(uid):
+    st=_focus.get(uid)
+    if not st: return
+    try:
+        await db.execute("INSERT OR REPLACE INTO conv_focus(user_id,state,ts) VALUES(?,?,?)",
+                         (uid,json.dumps(st,ensure_ascii=False),time.time()))
+        await db.execute("DELETE FROM conv_focus WHERE ts<?",(time.time()-focus.TTL,)); await db.commit()
+    except Exception as e: logger.debug(f"focus save: {e}")
+
+async def focus_show(uid,xs,asked=""):
+    """ربات این کالاها را به این مشتری نشان داد (لیست، کارت، دکمه)."""
+    focus.show(await focus_of(uid),xs,asked); await focus_save(uid)
 
 def in_human_mode(uid): return human_until.get(uid,0)>time.time()
 
@@ -7589,6 +7621,8 @@ async def send_catalog(msg,text,product,lead="",rows=None,uid=None,force=None):
     if force and not any(k in q for k in force): q.update(force); q.pop("phone",None)
     foot=_cat_foot()
     if lead: await msg.reply_text(lead,reply_markup=main_menu())
+    # لیست تازه: حرف قبلی تمام شد. «ایفون میخوام» یعنی همه‌ی گوشی‌ها (بعدش «ارزونه باتریش چنده؟»)
+    if uid: await focus_show(uid,catalog.search({"phone":True}) if q.get("phone") else [])
     if not catalog.is_search(q) or set(q)-{"rest"}=={"phone"}:
         note=""
         if q.get("rest") and not catalog.is_search(q):
@@ -7600,7 +7634,9 @@ async def send_catalog(msg,text,product,lead="",rows=None,uid=None,force=None):
     if keys in ({"new"},{"gid"},{"gid","model"}):     # فقط یک دسته (یا مدلِ یادگرفته) — همان نما
         gid=q.get("gid") or ("new" if q["new"] else "used")
         v=catalog.view_model(gid,q["model"],0,foot) if "model" in q else catalog.view_group(gid,0,foot)
-        if v: await _cat_send(msg,v); return True
+        if v:
+            if uid and "model" in q: await focus_show(uid,catalog.search({"gid":gid,"model":q["model"]}))
+            await _cat_send(msg,v); return True
     res=catalog.search(q); note=""; title=None
     if uid and not is_admin(uid): _bg(log_search(uid,q,len(res)),"log search")
     if not res and q.get("model") and "acc" not in q:
@@ -7623,6 +7659,8 @@ async def send_catalog(msg,text,product,lead="",rows=None,uid=None,force=None):
     hint="" if title else catalog.neighbor_line(q)   # یک اشاره به مدل بالاتر و پایین‌تر، نه بیشتر
     hint=_join(hint,CTA_LINES[1] if chat_mode() else random.choice(CTA_LINES)).replace("\n\n","\n")   # دعوت به خرید، یک خط
     title=title or catalog.results_title(q,len(res))
+    if uid and note: focus.show_near(await focus_of(uid),res,q.get("model","")); await focus_save(uid)
+    elif uid: await focus_show(uid,res)
     if uid: cat_state[uid]={"ids":[x["id"] for x in res],"q":q,"title":title,"page":0,"ts":time.time()}
     await _cat_send(msg,catalog.view_results(res,q,0,(hint+"\n"+foot) if hint else foot,title),note)
     return True
@@ -7681,6 +7719,7 @@ async def cat_cb(query,ctx=None):
     elif kind=="m":
         gid,page,model=parts[2],int(parts[3]),parts[4]
         view=catalog.view_model(gid,model,page,foot)
+        await focus_show(uid,catalog.search({"gid":gid,"model":model}))
         g=catalog.group(gid)
         if g and page==0: await _cat_vote(uid,{"gid":gid,"model":model},f"{catalog.model_name(model)} · {g[1]}")
     if view is None: view=catalog.view_home(foot)   # دسته خالی شد — از اول
@@ -7875,6 +7914,7 @@ async def product_cb(query,ctx,kind,pid):
         await query.message.reply_text("🙏 این کالا همین الان فروش رفت یا از سایت برداشته شد. "
                                        "برای دیدن موجودی امروز بنویسید «لیست».",reply_markup=main_menu())
         return
+    await focus_show(uid,[x])          # روی همین کالا زد: از این به بعد حرف همین است
     if kind=="p":
         await _send_card(query.message,bot,x)
         add_trail(uid,"i_price",x["name"])
@@ -8097,6 +8137,7 @@ async def run_intent(msg,item,user,bot,lead="",product="",dry=False,text="",tail
             InlineKeyboardMarkup([[InlineKeyboardButton("👍 بله",callback_data=f"ai_{to['id']}")]]))
         c.update(offer=to["id"],offer_ts=time.time())
     brain_ctx[uid]=c
+    if not dry: focus.topic(await focus_of(uid),item["id"]); await focus_save(uid)
 
 async def notify_handoff(bot,user,why="درخواست صحبت با همکار",icon="🧑‍💼",extra=""):
     """وقتی مشتری با دکمه (نه با پیام) همکار را خواست، پیامی نیست که فوروارد
@@ -8226,6 +8267,37 @@ async def _dialog_reply(update,ctx,msg,user,text,a,lead,mood,prod,c,dry):
         return True
     return False
 
+async def _focus_reply(update,ctx,user,raw,text,a,lead,c):
+    """جواب از روی موضوع گفتگو (focus.py). True یعنی جواب داد؛ پیام چندسؤالی و موقعیت‌های آدم‌خواه مال مسیرهای بعدی‌اند."""
+    msg,bot=update.message,ctx.bot
+    uid=user.id; st=await focus_of(uid); it=a["intent"]; iid=(it or {}).get("id") or ""
+    if dialog.is_custom(it) or len(brain.clauses(raw))>1 or advice.guide(raw,text)[0]: return False
+    if dialog.situation(text,c.get("intent")=="i_tradein",iid) in dialog.HUMAN|{"human","decline","trade"}: return False
+    top=focus.follow_topic(text,st,iid,float(a["score"] or 0))
+    if top in focus.TO_HUMAN:
+        await focus_save(uid)
+        return await forward_to_admin(update,ctx,count=False,ack_lead=_join(lead,focus.EXACT))
+    r=focus.answer(text,st,inst_cfg(),iid,install=True) if top=="i_install" else None      # حساب همین گوشی، نه متن کلی
+    if top and not r and (it2:=topic_item(top)) and it2.get("enabled",True):
+        await _typing(bot,msg.chat_id)
+        await run_intent(msg,it2,user,bot,lead=lead,text=text,product=a["product"] or c.get("product",""))
+        return True
+    r=r or focus.answer(text,st,inst_cfg(),iid,install=iid=="i_install")
+    if not r:
+        focus.wait(st,text); await focus_save(uid); return False
+    await _typing(bot,msg.chat_id)
+    xs=r["items"]
+    rows=[[("🖼 عکس و جزئیات",f"cat_p_{xs[0]['id']}"),("🛒 رزرو",f"cat_rsv_{xs[0]['id']}")]] if len(xs)==1 else \
+         [[(f"🖼 {focus.label(x)}"[:60],f"cat_p_{x['id']}")] for x in xs[:4]]
+    await msg.reply_text(_join(esc(lead),r["text"] if r["html"] else esc(r["text"])),parse_mode="HTML",
+                         disable_web_page_preview=True,reply_markup=_cat_markup(rows))
+    m=next((x["model"] for x in xs if x["model"]),None)
+    prod=catalog.model_name(m) if m and len({x["model"] for x in xs})==1 else c.get("product","")
+    did={"install":"i_install","compare":"i_compare"}.get(r.get("kind"),"")
+    brain_ctx[uid]={"intent":did or iid or "i_price","ts":time.time(),"product":prod}
+    await focus_save(uid); _bg(remember(uid,did or "i_price",prod),"remember focus")
+    return True
+
 async def _core_reply(update,ctx,msg,user,text,lead,prod,dry,first=False):
     """جواب مغز مرکزی (هوش مصنوعی) اگر روشن است. None: خاموش یا بی‌جواب؛ وگرنه نتیجه‌ی رسیدگی."""
     _stop_typing=asyncio.Event()
@@ -8253,6 +8325,12 @@ async def _core_reply(update,ctx,msg,user,text,lead,prod,dry,first=False):
     return await forward_to_admin(update,ctx,count=False,ack_lead=body)
 
 async def assistant_reply(update,ctx,text,user,dry=False):
+    """پاسخ دستیار (_assistant_reply) و بعد، نگه داشتن موضوع گفتگو وقتی مشتری چند مدل را با هم نام برده."""
+    ok=await _assistant_reply(update,ctx,text,user,dry)
+    if ok and not dry and focus.show_named(await focus_of(user.id),text): await focus_save(user.id)
+    return ok
+
+async def _assistant_reply(update,ctx,text,user,dry=False):
     """پاسخ دستیار به یک پیام متنی مشتری. True یعنی رسیدگی شد.
 
     ترتیب: بودجه‌ی مشاور خرید → «آره/نه» به پیشنهاد قبلی → ناراحتی و شکایت
@@ -8265,6 +8343,9 @@ async def assistant_reply(update,ctx,text,user,dry=False):
         text=brain.spell(text,intents) or text
     except Exception as e: logger.debug(f"spell: {e}")
     raw=msg.text if isinstance(getattr(msg,"text",None),str) and msg.text else text
+    if not brain_ctx.get(uid) and not dry:        # بعد از ری‌استارت: مدل گفتگو از حافظه‌ی ماندگار برمی‌گردد
+        st=await focus_of(uid); ms={x["model"] for x in focus.items_of(st) if x["model"]}
+        if len(ms)==1: brain_ctx[uid]={"product":catalog.model_name(ms.pop()),"ts":st["ts"],"intent":st.get("topic","") if st.get("last")=="topic" else ""}
     c=brain_ctx.get(uid) or {}
     text=dialog.with_prev(dialog.expand(text),c.get("product","") if now-c.get("ts",0)<CTX_TTL else "")
     a=brain.analyze(text,intents)
@@ -8325,6 +8406,8 @@ async def assistant_reply(update,ctx,text,user,dry=False):
 
     # ۲٫۲) موقعیت‌ها («واریز کردم»، «سفارشم کجاست»، «گرونه») و سؤال ادامه‌دار درباره‌ی مدل گفتگو («باتریش چنده؟»)
     ctx_prod=c.get("product","") if now-c.get("ts",0)<CTX_TTL else ""
+    # حرف همان گوشی‌هایی است که ربات نشان داد، یا ادامه‌ی همان موضوع («باتریش چنده؟»، «دومی قسطی چند؟»، «هزینش چقدره؟»)
+    if not dry and mood!="issue" and await _focus_reply(update,ctx,user,raw,text,a,lead,c): return True
     # هسته‌ی مرکزی اول: هر پیامی که جواب آماده‌ی کوتاه و روشن ندارد. خاموش یا بی‌جواب: موتور آفلاین پایین (مشتری معطل نمی‌ماند)
     if not dialog.instant(text,a,catalog.parse(text) if catalog.items else {},c.get("intent")=="i_tradein" and bool(ctx_prod or now-c.get("ts",0)<CTX_TTL),
                           brain.match_all(text,intents),ctx_prod):
