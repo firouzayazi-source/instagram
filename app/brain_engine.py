@@ -372,10 +372,12 @@ def _focus_reply(text: str, st: dict, a: dict, its: list, lead: str, name: str):
         if body:
             return act, _join(lead, body), _INTENT.get(top.get("id"), "other"), 1.0, f"{top.get('id')}: {text[:120]}" if act == "handoff" else ""
     r = r or conv_focus.answer(text, st, facts.installment_cfg(), iid, install=iid == "i_install") if _catalog_ready() else None
-    if not r or r.get("buy"):            # «همینو میخوام» در دایرکت مال گفتگوی سفارش است (app/orders.py)
-        if not r:
-            conv_focus.wait(st, text)
+    if not r:
+        conv_focus.wait(st, text)
         return None
+    if r.get("buy"):                     # «ثبت سفارش» را پیش از این‌جا app/orders.py گرفته؛ این «همونو میخوام» است
+        return "handoff", _join(lead, r["text"], "به همکارم گفتم برای نهایی کردنش همین‌جا بهتون پیام بده 🙏"), "purchase", 1.0, \
+            f"می‌خواهد بخرد: {conv_focus.label(r['items'][0])}"
     return "reply", _join(lead, _plain(r["text"])), "installment" if r.get("kind") == "install" else "availability", 1.0, ""
 
 
@@ -433,7 +435,7 @@ def _decide(text: str, username: str | None = None, product_hint: str = "", budg
         return "reply", _join(lead, gtext, extra), "support", 1.0, ""
     sit = "" if custom else dialog.situation(text, trade, (a["intent"] or {}).get("id"))       # «واریز کردم»، «سفارشم کجاست»، «گرونه»: پیش از هر جستجوی کالا
     own = custom or sit in dialog.HUMAN | {"human"}         # یادگرفته یا کار آدم: پیشنهاد خودکار جلویش را نگیرد
-    if focus is not None and not own and sit not in ("decline", "trade") and mood != "issue" and len(brain.clauses(raw)) <= 1:
+    if focus is not None and not own and sit not in ("decline", "trade") and mood != "issue" and len(brain.clauses(conv_focus.one(raw))) <= 1:
         r = _focus_reply(text, focus, a, its, lead, name)
         if r:
             return r

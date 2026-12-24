@@ -8271,7 +8271,7 @@ async def _focus_reply(update,ctx,user,raw,text,a,lead,c):
     """جواب از روی موضوع گفتگو (focus.py). True یعنی جواب داد؛ پیام چندسؤالی و موقعیت‌های آدم‌خواه مال مسیرهای بعدی‌اند."""
     msg,bot=update.message,ctx.bot
     uid=user.id; st=await focus_of(uid); it=a["intent"]; iid=(it or {}).get("id") or ""
-    if dialog.is_custom(it) or len(brain.clauses(raw))>1 or advice.guide(raw,text)[0]: return False
+    if dialog.is_custom(it) or len(brain.clauses(focus.one(raw)))>1 or advice.guide(raw,text)[0]: return False
     if dialog.situation(text,c.get("intent")=="i_tradein",iid) in dialog.HUMAN|{"human","decline","trade"}: return False
     top=focus.follow_topic(text,st,iid,float(a["score"] or 0))
     if top in focus.TO_HUMAN:
@@ -8289,6 +8289,7 @@ async def _focus_reply(update,ctx,user,raw,text,a,lead,c):
     xs=r["items"]
     rows=[[("🖼 عکس و جزئیات",f"cat_p_{xs[0]['id']}"),("🛒 رزرو",f"cat_rsv_{xs[0]['id']}")]] if len(xs)==1 else \
          [[(f"🖼 {focus.label(x)}"[:60],f"cat_p_{x['id']}")] for x in xs[:4]]
+    if r.get("buy"): r["text"]+="\nبرای نهایی شدن، دکمه‌ی 🛒 رزرو رو بزنید؛ یا بنویسید «ثبت سفارش»."
     await msg.reply_text(_join(esc(lead),r["text"] if r["html"] else esc(r["text"])),parse_mode="HTML",
                          disable_web_page_preview=True,reply_markup=_cat_markup(rows))
     m=next((x["model"] for x in xs if x["model"]),None)

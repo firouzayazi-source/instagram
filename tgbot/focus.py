@@ -43,9 +43,12 @@ _CHEAP = re.compile(rf"{S}(?:ارزونه|ارزونش|ارزونترش|ارزو
 _DEAR = re.compile(rf"{S}(?:گرونه|گرونش|گرونترش|گرون ?ترینش|گرونتره){E}")
 _AWAY = re.compile(rf"{S}(?:فرق\S*|تفاوت\S*|مقایسه\S*|بهتر\S*|بهترین|پیشنهاد\S*|کدوم\S*|کدام\S*|بودجه\S*|لیست|تخفیف|عوض|تعویض|معاوضه|گوشیم|گوشیمو|موبایلم)")
 _VERSUS = re.compile(rf"{S}(?:فرقشون|فرق ?(?:این|اینا|اینها|دوتاش|دو تاش)\S*|تفاوتشون|مقایسه\S*|کدومش|کدومشون|کدوم(?: \S+)? بهتره?)\S*")
-_WHICH = re.compile(rf"{S}(?:کدوم|کدومش|کدومشون|کدام){E}")
+_WHICH = re.compile(rf"{S}(?:کدوم|کدومش|کدومشون|کدومو|کدوما|کدام|کدو){E}")
+# «کدوم بهتره؟»، «کدوم از این ۱۳ها که دادی؟»، «فرقشون چیه؟»، «بهترینشون کدومه؟»: انتخاب بین همین‌هایی که نشان داد
+_CHOOSE = re.compile(rf"{S}(?:کدوم|کدومش|کدومشون|کدومو|کدومه|کدام|کدو){E}|{S}(?:فرقشون|تفاوتشون|فرقش|بهترینشون|بهترینش|فرق (?:این|اینا|اینها)\S*|مقایسه ?(?:شون|کن\S*)|از بین (?:این|همین)\S*|بین (?:این|همین)\S*)")
+_FOR_USE = re.compile(rf"{S}(?:برای|واسه|بودجه\S*|مدل|رنگ|شهر|پاساژ|خیابون|روز){E}")
 _ITSELF = re.compile(rf"{S}(?:خود گوشی|خودش|گوشیه|گوشیش){E}")
-_BUY = re.compile(rf"{S}(?:میخوامش|همینو میخوام|همین رو میخوام|همینو برمیدارم|برش میدارم|برمیدارمش|میخرمش|رزروش\S*|رزرو (?:کن\S*|میخوام)|نگهش دار\S*|برام نگه\S*){E}")
+_BUY = re.compile(rf"{S}(?:میخوامش|همینو میخوام|همین رو میخوام|همینو برمیدارم|برش میدارم|برمیدارمش|میخرمش|رزروش\S*|(?:رو|و) میخوام|سفارش (?:بدم|میدم|میخوام)|خریدارشم|رزرو (?:کن\S*|میخوام)|نگهش دار\S*|برام نگه\S*){E}")
 _SAME = re.compile(rf"{S}(?:چی|چطور|چطوره|چیه|پس|هم){E}")
 
 # ادامه‌ی موضوعی که کالا نیست: بعد از «ارسال دارید؟»، «هزینش چقدره؟» یعنی هزینه‌ی ارسال
@@ -67,8 +70,9 @@ def fresh(state, now=None):
 
 def show(state, items, asked=""):
     """ربات این کالاها را نشان داد: از این به بعد حرف همین‌هاست. asked: مدلی که خواسته بود و موجود نبود."""
-    state.update(items=[str(x["id"]) for x in items[:MAX_KEEP]], asked=asked, last="item", ts=time.time())
-    state.pop("pending", None)
+    ids = [str(x["id"]) for x in items[:MAX_KEEP]]
+    state.update(items=ids, list=ids, asked=asked, last="item", ts=time.time())
+    state.pop("pending", None); state.pop("chose", None)
     return state
 
 
@@ -97,14 +101,24 @@ def topic(state, intent_id):
     return state
 
 
-def items_of(state):
+def items_of(state, key="items"):
+    """items: گوشی‌هایی که الان حرفشان است؛ list: همه‌ی آخرین لیست («سومی چند؟» و بعد «ارزونه چی؟» از همان لیست است)."""
     by = {str(x["id"]): x for x in catalog.in_stock()}
-    return [by[i] for i in (state or {}).get("items") or [] if i in by]
+    return [by[i] for i in (state or {}).get(key) or [] if i in by]
+
+
+def one(raw):
+    """«خط و خش» یک چیز است، نه دو سؤال."""
+    return re.sub(r"خط\s*و\s*خش", "خش", raw or "")
 
 
 def ask_of(text):
     t = brain.norm(text)
     return next((k for k, rx in _ASKS if rx.search(t)), "")
+
+
+def _ORD_ANY(t):
+    return any(rx.search(t) for rx, _ in _ORD)
 
 
 def _pick(t, q, xs):
@@ -119,6 +133,11 @@ def _pick(t, q, xs):
         out, by = [x for x in out if any(e in x["attrs"].get("رنگ", "").lower() or e in x["attrs"].get("رنگ", "") for e in (q["color"][0], *q["color"][1]))], True
     if q.get("storage"):
         out, by = [x for x in out if q["storage"] in brain.norm(x["attrs"].get("حافظه", "") + " " + x["name"])], True
+    # «اونی که باتریش ۸۵ه»، «۱۵۵ تومنیه»: با عددی که در لیست دید نشانش می‌دهد
+    if q.get("battery") and (hit := [x for x in out if catalog._battery(x) == q["battery"]]):
+        out, by = hit, True
+    elif q.get("max") and q.get("min") and not _ORD_ANY(t) and (hit := [x for x in out if x["price"] and abs(x["price"] - (q["max"] + q["min"]) / 2) < 1_500_000]):
+        out, by = hit[:1], True
     if out and _CHEAP.search(t):
         out, by = [min(out, key=lambda x: x["price"] or 10 ** 12)], True
     elif out and _DEAR.search(t):
@@ -184,6 +203,57 @@ def _reply(ask, xs, state, text):
     return pre + out
 
 
+def _why(x, pool):
+    """«چرا سومی گرون‌تره؟»: تفاوت‌های ثبت‌شده با ارزان‌ترین همان لیست."""
+    low = min((y for y in pool if y["price"]), key=lambda y: y["price"], default=None)
+    if not low or low is x or x["price"] <= low["price"]:
+        return ""
+    a, b, why = x["attrs"], low["attrs"], []
+    if a.get("حافظه") and a.get("حافظه") != b.get("حافظه"):
+        why.append(f"حافظه‌اش {a['حافظه']} است" + (f" (اون یکی {b['حافظه']})" if b.get("حافظه") else ""))
+    if x["model"] != low["model"]:
+        why.append(f"مدلش {catalog.model_name(x['model'])} است")
+    if low["used"] and not x["used"]:
+        why.append("نو و پلمبه")
+    elif (catalog._battery(x) or 0) > (catalog._battery(low) or 0):
+        why.append(f"باتریش سالم‌تره ({catalog.fa(a['سلامت باتری'])})")
+    head = f"{label(x)} از {label(low)} {catalog.short_price(x['price'] - low['price'])} گرون‌تره"
+    return f"{head}؛ چون " + " و ".join(why) + "." if why else f"{head}. دلیل دقیقش رو همکارم می‌گه؛ کافیه بنویسید «همکار»."
+
+
+def _choose(xs, again=False):
+    """(متن، گوشی پیشنهادی). انتخاب بین چند گوشی نشان‌داده، فقط با عددهای فهرست: باتری، قیمت، حافظه، نو یا کارکرده؛ و یک پیشنهاد با دلیلش."""
+    xs = xs[:MAX_SHOW]
+    gb = lambda x: max([int(n) * (1024 if n in ("1", "2") else 1) for n in re.findall(r"\d+", brain.norm(x["attrs"].get("حافظه", "")))] or [0])  # noqa: E731
+    bat = lambda x: catalog._battery(x) or (100 if not x["used"] else 0)  # noqa: E731
+    rows = []
+    for i, x in enumerate(xs, 1):
+        bits = [_value("price", x)] + ([f"باتری {catalog.fa(x['attrs']['سلامت باتری'])}"] if x["attrs"].get("سلامت باتری") else []) + \
+               (["کارکرده"] if x["used"] else ["نو و پلمب"])
+        rows.append(f"{catalog.fa(i)}. {label(x)}: " + "، ".join(bits))
+    priced = [x for x in xs if x["price"]] or xs
+    low, best, big = min(priced, key=lambda x: x["price"]), max(xs, key=lambda x: (bat(x), -x["price"])), max(xs, key=gb)
+    no = lambda x: f"شماره‌ی {catalog.fa(xs.index(x) + 1)}"  # noqa: E731
+    out = ["⚖️ مقایسه‌ی همین گوشی‌ها:"] + rows + ["", f"💰 ارزان‌ترین: {no(low)}"]
+    if bat(best) and bat(best) > min(bat(x) for x in xs):
+        out.append(f"🔋 باتری بهتر: {no(best)}")
+    if gb(big) > min(gb(x) for x in xs):
+        out.append(f"💾 حافظه‌ی بیشتر: {no(big)}")
+    pick = low
+    if best is low:
+        tip = f"{no(low)}؛ هم ارزان‌تره هم باتری بهتری داره" if bat(best) > min(bat(x) for x in xs) else f"{no(low)}؛ ارزان‌ترینشونه"
+    elif bat(best) > bat(low) and best["price"] and best["price"] <= low["price"] * 1.1:
+        pick = best
+        tip = f"{no(best)}؛ با {catalog.short_price(best['price'] - low['price'])} بیشتر، باتری سالم‌تری داره"
+    else:
+        tip = f"{no(low)} به‌صرفه‌تره" + (f"؛ اگه باتری براتون مهمه {no(best)}" if bat(best) > bat(low) else "")
+    if gb(big) > gb(low) and big is not low and no(big) not in tip:
+        tip += f"، و اگه جا زیاد لازم دارید {no(big)}"
+    if again:                                # همین الان جدولش رفت: تکرار نه، فقط جواب
+        return f"👈 پیشنهادم {label(pick)} ({_value('price', pick)}) از همین لیسته: {tip}.\nقسطی هم حسابش کنم براتون؟", pick
+    return "\n".join(out + [f"👈 پیشنهادم: {tip}.", "", "هر کدوم رو خواستید شماره‌ش رو بگید، مثلاً «دومی قسطی چند میشه؟»"]), pick
+
+
 def _specs(xs, text):
     """دوربین، صفحه، وزن… هر مدلِ مورد بحث، از دانشنامه‌ی اپل."""
     out = []
@@ -202,13 +272,26 @@ def answer(text, state, cfg=None, intent_id="", install=False):
     t = brain.norm(text)
     q = catalog.parse(text)
     n = len(t.split())
-    both = list(dict.fromkeys(x["model"] for x in items_of(state) if x["model"])) if state else []
+    pool = items_of(state, "list") if state else []
+    both = list(dict.fromkeys(x["model"] for x in pool if x["model"])) if state else []
     if both and n <= 7 and len(both) in (2, 3) and _VERSUS.search(t) and not ask_of(text) and not q.get("model") and not q.get("variant"):
         state.update(last="item", ts=time.time())          # «کدومش بهتره؟»، «فرقشون چیه؟»: همین‌هایی که نشان داد
-        return {"text": specs.compare_text(both[:2]), "html": True, "kind": "compare", "items": [x for x in items_of(state) if x["model"] in both[:2]]}
+        return {"text": specs.compare_text(both[:2]), "html": True, "kind": "compare", "items": [x for x in pool if x["model"] in both[:2]]}
+    if both and n <= 10 and _CHOOSE.search(t) and not ask_of(text) and not _FOR_USE.search(t) and not dialog.is_trade(text):
+        some = [x for x in pool if x["model"]]
+        if q.get("model"):
+            some = [x for x in some if x["model"] == q["model"]]
+        if 2 <= len(some) <= 8 and len({x["model"] for x in some}) <= 3:
+            again = state.get("chose") == [str(x["id"]) for x in some] and not re.search(r"فرق|تفاوت|مقایسه", t)
+            show(state, some, state.get("asked", "")); state["chose"] = [str(x["id"]) for x in some]
+            body, pick = _choose(some, again)
+            if again:                        # حرف از این به بعد همان پیشنهاد است؛ «آره» یعنی حساب اقساطش
+                state.update(items=[str(pick["id"])], offer="install")
+            return {"text": body, "html": False, "kind": "compare", "items": some}
+    if state and state.pop("offer", "") == "install" and brain._YES.match(t):
+        install = True
     if not state or not catalog.items or n > 14 or not n or dialog.is_trade(text) or q.get("acc") \
-            or (_AWAY.search(t) and not (_WHICH.search(t) and ask_of(text) in ("battery", "price", "color", "storage"))) \
-            or any(k in q for k in ("max", "min", "battery")):
+            or (_AWAY.search(t) and not (_WHICH.search(t) and ask_of(text) in ("battery", "price", "color", "storage"))):
         return None
     ask, xs = ask_of(text), items_of(state)
     general = dialog.is_general(text) and not _CHEAP.search(t) and not _DEAR.search(t)
@@ -222,16 +305,29 @@ def answer(text, state, cfg=None, intent_id="", install=False):
             return None
         show(state, new); state["ask"] = want
         return {"text": _reply(want, new, state, text), "html": False, "items": new}
-    if len(xs) == 1 and (_CHEAP.search(t) or _DEAR.search(t)) and not ask:
+    if len(pool) <= 1 and (_CHEAP.search(t) or _DEAR.search(t)) and not ask:
         return None                          # «ارزونترش؟» وقتی یکی بیشتر نیست: گزینه‌ی ارزان‌تر می‌خواهد
     if general or not xs or (ask == "state" and re.search(rf"{S}(?:ن?دارید|ن?دارین|ن?داری){E}", t)):
         return None                          # «نو هم دارید ازش؟» جستجوی تازه در همان مدل است
-    got, clear = _pick(t, q, xs)
+    if _WHICH.search(t) and ask:
+        xs = pool or xs                      # «حافظه کدوم بیشتره؟» از کل لیست
+        state["items"] = [str(x["id"]) for x in xs]
+    got, clear = _pick(t, q, pool or xs)
+    if clear and len(xs) == 1 and got and len(got) > 1 and xs[0] in got:
+        got = xs                             # «این ۱۲ باتریش چنده؟» وقتی یکی را انتخاب کرده: همان یکی
+    if any(k in q for k in ("max", "min", "battery")) and not clear:
+        return None                          # بودجه یا درصدی که مال این گوشی‌ها نیست: جستجوی تازه
     if clear and not got:
         return None                          # رنگ یا حافظه‌ای که در این‌ها نیست: جستجوی تازه در همان مدل
     if clear:
-        asked, xs = state.get("asked", ""), got
-        state.update(show(dict(state), xs, asked if len(got) > 1 else ""))
+        xs = got
+        state.update(items=[str(x["id"]) for x in got], last="item", ts=time.time())
+        if len(got) == 1:
+            state["asked"] = ""
+        if len(got) == 1 and re.search(rf"{S}چرا{E}", t) and (why := _why(got[0], pool)):
+            return {"text": why, "html": False, "items": got}
+        if ask == "battery" and q.get("battery") and _ASKS[-1][1].search(t):
+            ask = "price"                    # «اونی که باتریش ۷۷ درصده چنده؟»: باتری نشانی است، قیمت سؤال
     phones = [x for x in xs if x["model"]]
     if not phones:
         return None
