@@ -7884,7 +7884,9 @@ async def send_catalog(msg,text,product,lead="",rows=None,uid=None,force=None):
     foot=_cat_foot()
     if lead: await msg.reply_text(lead,reply_markup=main_menu())
     # لیست تازه: حرف قبلی تمام شد. «ایفون میخوام» یعنی همه‌ی گوشی‌ها (بعدش «ارزونه باتریش چنده؟»)
-    if uid: await focus_show(uid,catalog.search({"phone":True}) if q.get("phone") else [])
+    # حالت آزمایش مدیر (uid=None: بی ثبت آمار) هم باید گفتگو را یادش بماند، وگرنه مدیر رباتی بی‌حافظه می‌بیند
+    fid=uid or (msg.chat_id if getattr(msg,"chat_id",0)>0 else None)
+    if fid: await focus_show(fid,catalog.search({"phone":True}) if q.get("phone") else [])
     if not catalog.is_search(q) or set(q)-{"rest"}=={"phone"}:
         note=""
         if q.get("rest") and not catalog.is_search(q):
@@ -7897,7 +7899,7 @@ async def send_catalog(msg,text,product,lead="",rows=None,uid=None,force=None):
         gid=q.get("gid") or ("new" if q["new"] else "used")
         v=catalog.view_model(gid,q["model"],0,foot) if "model" in q else catalog.view_group(gid,0,foot)
         if v:
-            if uid and "model" in q: await focus_show(uid,catalog.search({"gid":gid,"model":q["model"]}))
+            if fid and "model" in q: await focus_show(fid,catalog.search({"gid":gid,"model":q["model"]}))
             await _cat_send(msg,v); return True
     res=catalog.search(q); note=""; title=None
     if uid and not is_admin(uid): _bg(log_search(uid,q,len(res)),"log search")
@@ -7921,8 +7923,8 @@ async def send_catalog(msg,text,product,lead="",rows=None,uid=None,force=None):
     hint="" if title else catalog.neighbor_line(q)   # یک اشاره به مدل بالاتر و پایین‌تر، نه بیشتر
     hint=_join(hint,CTA_LINES[1] if chat_mode() else random.choice(CTA_LINES)).replace("\n\n","\n")   # دعوت به خرید، یک خط
     title=title or catalog.results_title(q,len(res))
-    if uid and note: focus.show_near(await focus_of(uid),res,q.get("model","")); await focus_save(uid)
-    elif uid: await focus_show(uid,res)
+    if fid and note: focus.show_near(await focus_of(fid),res,q.get("model","")); await focus_save(fid)
+    elif fid: await focus_show(fid,res)
     if uid: cat_state[uid]={"ids":[x["id"] for x in res],"q":q,"title":title,"page":0,"ts":time.time()}
     await _cat_send(msg,catalog.view_results(res,q,0,(hint+"\n"+foot) if hint else foot,title),note)
     return True
@@ -8399,7 +8401,7 @@ async def run_intent(msg,item,user,bot,lead="",product="",dry=False,text="",tail
             InlineKeyboardMarkup([[InlineKeyboardButton("👍 بله",callback_data=f"ai_{to['id']}")]]))
         c.update(offer=to["id"],offer_ts=time.time())
     brain_ctx[uid]=c
-    if not dry: focus.topic(await focus_of(uid),item["id"]); await focus_save(uid)
+    focus.topic(await focus_of(uid),item["id"]); await focus_save(uid)
 
 async def notify_handoff(bot,user,why="درخواست صحبت با همکار",icon="🧑‍💼",extra=""):
     """وقتی مشتری با دکمه (نه با پیام) همکار را خواست، پیامی نیست که فوروارد
@@ -8529,7 +8531,7 @@ async def _dialog_reply(update,ctx,msg,user,text,a,lead,mood,prod,c,dry):
         return True
     return False
 
-async def _focus_reply(update,ctx,user,raw,text,a,lead,c):
+async def _focus_reply(update,ctx,user,raw,text,a,lead,c,dry=False):
     """جواب از روی موضوع گفتگو (focus.py). True یعنی جواب داد؛ پیام چندسؤالی و موقعیت‌های آدم‌خواه مال مسیرهای بعدی‌اند."""
     msg,bot=update.message,ctx.bot
     uid=user.id; st=await focus_of(uid); it=a["intent"]; iid=(it or {}).get("id") or ""
@@ -8538,11 +8540,13 @@ async def _focus_reply(update,ctx,user,raw,text,a,lead,c):
     top=focus.follow_topic(text,st,iid,float(a["score"] or 0))
     if top in focus.TO_HUMAN:
         await focus_save(uid)
+        if dry:
+            await msg.reply_text(_join(lead,focus.EXACT)+"\n\n🧪 (در حالت واقعی، پیام برای همکار فرستاده می‌شد)"); return True
         return await forward_to_admin(update,ctx,count=False,ack_lead=_join(lead,focus.EXACT))
     r=focus.answer(text,st,inst_cfg(),iid,install=True) if top=="i_install" else None      # حساب همین گوشی، نه متن کلی
     if top and not r and (it2:=intent_item(top)) and it2.get("enabled",True):
         await _typing(bot,msg.chat_id)
-        await run_intent(msg,it2,user,bot,lead=lead,text=text,product=a["product"] or c.get("product",""))
+        await run_intent(msg,it2,user,bot,lead=lead,text=text,dry=dry,product=a["product"] or c.get("product",""))
         return True
     r=r or focus.answer(text,st,inst_cfg(),iid,install=iid=="i_install")
     if not r:
@@ -8558,7 +8562,8 @@ async def _focus_reply(update,ctx,user,raw,text,a,lead,c):
     prod=catalog.model_name(m) if m and len({x["model"] for x in xs})==1 else c.get("product","")
     did={"install":"i_install","compare":"i_compare"}.get(r.get("kind"),"")
     brain_ctx[uid]={"intent":did or iid or "i_price","ts":time.time(),"product":prod}
-    await focus_save(uid); _bg(remember(uid,did or "i_price",prod),"remember focus")
+    await focus_save(uid)
+    if not dry: _bg(remember(uid,did or "i_price",prod),"remember focus")
     return True
 
 async def _core_reply(update,ctx,msg,user,text,lead,prod,dry,first=False):
@@ -8590,7 +8595,7 @@ async def _core_reply(update,ctx,msg,user,text,lead,prod,dry,first=False):
 async def assistant_reply(update,ctx,text,user,dry=False):
     """پاسخ دستیار (_assistant_reply) و بعد، نگه داشتن موضوع گفتگو وقتی مشتری چند مدل را با هم نام برده."""
     ok=await _assistant_reply(update,ctx,text,user,dry)
-    if ok and not dry and focus.show_named(await focus_of(user.id),text): await focus_save(user.id)
+    if ok and focus.show_named(await focus_of(user.id),text): await focus_save(user.id)
     return ok
 
 async def _assistant_reply(update,ctx,text,user,dry=False):
@@ -8606,7 +8611,7 @@ async def _assistant_reply(update,ctx,text,user,dry=False):
         text=brain.spell(text,intents) or text
     except Exception as e: logger.debug(f"spell: {e}")
     raw=msg.text if isinstance(getattr(msg,"text",None),str) and msg.text else text
-    if not brain_ctx.get(uid) and not dry:        # بعد از ری‌استارت: مدل گفتگو از حافظه‌ی ماندگار برمی‌گردد
+    if not brain_ctx.get(uid):        # بعد از ری‌استارت: مدل گفتگو از حافظه‌ی ماندگار برمی‌گردد
         st=await focus_of(uid); ms={x["model"] for x in focus.items_of(st) if x["model"]}
         if len(ms)==1: brain_ctx[uid]={"product":catalog.model_name(ms.pop()),"ts":st["ts"],"intent":st.get("topic","") if st.get("last")=="topic" else ""}
     c=brain_ctx.get(uid) or {}
@@ -8670,7 +8675,7 @@ async def _assistant_reply(update,ctx,text,user,dry=False):
     # ۲٫۲) موقعیت‌ها («واریز کردم»، «سفارشم کجاست»، «گرونه») و سؤال ادامه‌دار درباره‌ی مدل گفتگو («باتریش چنده؟»)
     ctx_prod=c.get("product","") if now-c.get("ts",0)<CTX_TTL else ""
     # حرف همان گوشی‌هایی است که ربات نشان داد، یا ادامه‌ی همان موضوع («باتریش چنده؟»، «دومی قسطی چند؟»، «هزینش چقدره؟»)
-    if not dry and mood!="issue" and await _focus_reply(update,ctx,user,raw,text,a,lead,c): return True
+    if mood!="issue" and await _focus_reply(update,ctx,user,raw,text,a,lead,c,dry): return True
     # هسته‌ی مرکزی اول: هر پیامی که جواب آماده‌ی کوتاه و روشن ندارد. خاموش یا بی‌جواب: موتور آفلاین پایین (مشتری معطل نمی‌ماند)
     if not dialog.instant(text,a,catalog.parse(text) if catalog.items else {},c.get("intent")=="i_tradein" and bool(ctx_prod or now-c.get("ts",0)<CTX_TTL),
                           brain.match_all(text,intents),ctx_prod):
