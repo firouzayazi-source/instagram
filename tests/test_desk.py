@@ -104,3 +104,59 @@ def test_report_reads_telegram_numbers_without_message_text(tmp_path, monkeypatc
     with db.connect() as c:
         s = monitor.digest_text(c, now)
     assert "منتظر جواب در تلگرام: ۱" in s and "نوشتند: ۱ (۲ پیام)" in s and "میانه‌ی انتظار ۱۰ دقیقه" in s and ": ۰" not in s
+
+
+FOLLOW = r'''
+import asyncio, os, sys, types, time
+sys.path.insert(0, sys.argv[1])
+import logging; logging.disable(logging.CRITICAL)
+import bot as B, catalog
+from datetime import timedelta
+calls = []
+class Bot:
+    def __getattr__(s, name):
+        async def f(*a, **k):
+            calls.append((name, a, k)); return types.SimpleNamespace(message_id=5)
+        return f
+stamp = lambda h: (B.datetime.now(B.IRAN_TZ) - timedelta(hours=h)).strftime("%Y-%m-%d %H:%M:%S")
+async def go():
+    for f in ("init_db", "load_data", "load_settings", "load_menu", "load_admins", "load_faq", "load_workhours"):
+        await getattr(B, f)()
+    B.settings.update(support_group=-1005, typing_delay=False); B.is_open = lambda: True
+    catalog.items[:] = [{"id": 2, "name": "آیفون 13 128", "model": "13", "price": 92000000, "stock": True, "used": True,
+                         "attrs": {"رنگ": "مشکی"}, "link": "", "cat": "", "cats": []}]
+    async def user(uid, hours, hot=True):
+        u = types.SimpleNamespace(id=uid, username=None, first_name="علی", last_name=None, language_code="fa", is_bot=False)
+        await B.save_user(u); await B.set_topic(uid, uid)
+        await B.db.execute("UPDATE users SET last_seen=? WHERE user_id=?", (stamp(hours), uid))
+        for key in (B.EV_MSG,) + ((B.EV_HOT,) if hot else ()):
+            await B.db.execute("INSERT INTO events(user_id,key,ts) VALUES(?,?,?)", (uid, key, stamp(hours)))
+        await B.db.commit()
+    await user(70, 5); await user(71, 1); await user(72, 30); await user(73, 5, hot=False); await user(74, 5)
+    await B.db.execute("INSERT INTO events(user_id,key,ts) VALUES(74,'rsv',?)", (stamp(4),)); await B.db.commit()
+    await B.focus_show(70, catalog.items)
+    assert [r[0] for r in await B.followup_due()] == [70]      # تازه‌حرف‌زده، کهنه، غیرداغ و رزروکرده نه
+    bot = Bot(); await B.followup_tick(bot); await B.followup_tick(bot)
+    cards = [c for c in calls if c[0] == "send_message"]
+    assert len(cards) == 1 and "آیفون 13 128" in cards[0][1][1] and not [c for c in calls if c[1] and c[1][0] == 70], calls      # هیچ چیز خودکار به مشتری نرفت
+    async def press(data):
+        q = types.SimpleNamespace(data=data, from_user=types.SimpleNamespace(id=1, first_name="ف"), answers=[])
+        async def answer(t, **k): q.answers.append(t)
+        async def nothing(*a, **k): pass
+        q.answer = answer; q.message = types.SimpleNamespace(edit_reply_markup=nothing, edit_text=nothing, reply_markup=None)
+        await B.followup_cb(q, types.SimpleNamespace(bot=bot)); return q.answers[-1]
+    calls.clear(); catalog.items[0]["price"] = 90000000
+    assert "دوباره بزنید" in await press("fus_70") and not [c for c in calls if c[1] and c[1][0] == 70]      # قیمت عوض شد: اول تأیید دوباره
+    assert "رفت" in await press("fus_70")
+    out = [c for c in calls if c[0] == "send_message" and c[1][0] == 70]
+    assert len(out) == 1 and "۹۰٬۰۰۰٬۰۰۰" in out[0][1][1] and (await B.focus_of(70))["offer"] == "install"
+    assert "قبلاً" in await press("fus_70") and not await B.followup_due()
+    print("OK")
+asyncio.run(go()); sys.stdout.flush(); os._exit(0)
+'''
+
+
+def test_followup_is_offered_once_and_only_sent_on_tap(tmp_path):
+    r = subprocess.run([sys.executable, "-c", FOLLOW, str(TG)], cwd=tmp_path, env={**os.environ, "BOT_TOKEN": "0:x", "ADMIN_ID": "1"},
+                       capture_output=True, text=True, timeout=60)
+    assert "OK" in r.stdout, r.stdout[-1500:] + r.stderr[-2500:]

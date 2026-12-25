@@ -190,6 +190,7 @@ DEFAULT_SETTINGS = {"notify_new_user":True,"store_open":True,"forward_user_msgs"
                     "aftersale":True,       # پیگیری یک هفته بعد از تحویل سفارش
                     "visits":True,          # رزرو زمان بازدید حضوری از مغازه
                     "referral":True,        # باشگاه مشتری: لینک دعوت اختصاصی
+                    "followup":True,        # پیشنهاد پیگیری مشتری داغی که ساکت شده (فقط با لمس تیم فرستاده می‌شود)
                     "sla_min":15,           # هشدار: پیام بی‌جواب بیش از این چند دقیقه در ساعت کاری (۰ = خاموش)
                     "vision":True,          # فهم عکس مشتری (فقط وقتی کلید هوش مصنوعی در پنل هست)
                     "voice":False,          # فهم ویس (۷ آذر ۱۴۰۵: پیش‌فرض خاموش، به خواست صاحب فروشگاه؛ کلید OpenAI یا Gemini لازم)
@@ -724,6 +725,7 @@ async def init_db():
         CREATE TABLE IF NOT EXISTS searches(
             ts TEXT,user_id INTEGER,q TEXT,found INTEGER);
         CREATE INDEX IF NOT EXISTS idx_srch_ts ON searches(ts);
+        CREATE TABLE IF NOT EXISTS followups(user_id INTEGER PRIMARY KEY,ts TEXT,text TEXT,status TEXT);
         CREATE TABLE IF NOT EXISTS wait_cards(user_id INTEGER PRIMARY KEY,mid INTEGER,at TEXT);
         CREATE TABLE IF NOT EXISTS conv_focus(user_id INTEGER PRIMARY KEY,state TEXT,ts REAL);
         CREATE TABLE IF NOT EXISTS waitlist(
@@ -2008,6 +2010,7 @@ def settings_kb(owner=False):
           [InlineKeyboardButton(f"{trk} حافظه‌ی رفتار مشتری",callback_data="stg_track_visits")],
           [InlineKeyboardButton(f"{dig} گزارش هفتگی",callback_data="stg_weekly_digest")],
           [InlineKeyboardButton(f"{mini} سایت داخل تلگرام",callback_data="stg_miniapp")],
+          [InlineKeyboardButton(f"{_dot('followup')} پیشنهاد پیگیری مشتری داغ",callback_data="stg_followup")],
           [InlineKeyboardButton(f"{ast} دستیار هوشمند",callback_data="stg_assistant")],
           [InlineKeyboardButton(f"{typ} «در حال نوشتن…»",callback_data="stg_typing_delay"),
            InlineKeyboardButton(f"{ccad} رونوشت برای مدیر",callback_data="stg_ai_cc_admin")],
@@ -4065,6 +4068,9 @@ async def callbacks(update:Update,ctx:ContextTypes.DEFAULT_TYPE):
         return
     if data.startswith(("qa_","qdone_","qbot_")) and query.message:
         if (support_group() and query.message.chat.id==support_group()) or is_admin(uid): await desk_cb(query,ctx)
+        return
+    if data.startswith(("fus_","fun_")) and query.message:
+        if (support_group() and query.message.chat.id==support_group()) or is_admin(uid): await followup_cb(query,ctx)
         return
     if data.startswith("tc_") and is_admin(uid):
         await teach_callback(query,data); return
@@ -6295,6 +6301,97 @@ async def desk_tick(bot):
                 if mins<24*60 or await _card_get(uid):
                     await wait_card_post(bot,uid,fn,at,_wait_acked.get(uid)==at)
     await board_refresh(bot)
+    await followup_tick(bot)
+
+# ── پیگیری مشتری داغ (۴ دی ۱۴۰۵): چند ساعت بعد از آخرین پیامش، اگر سفارشی نداده و کسی از تیم هم جوابش را نداده
+FOLLOWUP_AFTER_H, FOLLOWUP_UNTIL_H = 3, 24
+FOLLOWUP_EVERY_DAYS = 7            # هر مشتری حداکثر یک پیشنهاد در این مدت
+FOLLOWUP_PER_DAY = 10              # تا گروه پر از کارت نشود
+
+def _stamp(**ago): return (datetime.now(IRAN_TZ)-timedelta(**ago)).strftime("%Y-%m-%d %H:%M:%S")
+
+async def followup_due(limit=3):
+    """[(uid, اسم، ساعت سکوت)] — داغ، ساکت، بی‌سفارش، بی‌جواب همکار، و اخیراً پیگیری‌نشده."""
+    async with db.execute("SELECT COUNT(*) FROM followups WHERE ts>=?",(_stamp(days=1),)) as c:
+        room=FOLLOWUP_PER_DAY-(await c.fetchone())[0]
+    if room<=0: return []
+    async with db.execute(
+        "SELECT u.user_id,u.first_name,MAX(e.ts,COALESCE(u.last_seen,'')) FROM users u "
+        "JOIN (SELECT user_id,MAX(ts) ts FROM events WHERE key=? GROUP BY user_id) e ON e.user_id=u.user_id "
+        "WHERE u.user_id IN (SELECT user_id FROM events WHERE key=? AND ts>=?) "
+        "AND COALESCE(u.open_msg_at,'')='' AND COALESCE(u.human_until,0)<? "
+        "AND COALESCE(u.is_blocked,0)=0 AND COALESCE(u.has_left,0)=0 "
+        "AND u.user_id NOT IN (SELECT user_id FROM followups WHERE ts>=?) "
+        "AND u.user_id NOT IN (SELECT user_id FROM events WHERE key='rsv' AND ts>=?) "
+        "AND u.user_id NOT IN (SELECT user_id FROM staff_replies WHERE ts>=?)",
+        (EV_MSG,EV_HOT,_stamp(hours=FOLLOWUP_UNTIL_H),time.time(),_stamp(days=FOLLOWUP_EVERY_DAYS),
+         _stamp(days=FOLLOWUP_EVERY_DAYS),_stamp(hours=FOLLOWUP_UNTIL_H))) as c:
+        rows=await c.fetchall()
+    out=[]
+    for uid,fn,last in rows:
+        quiet=_wait_min(last)/60
+        if FOLLOWUP_AFTER_H<=quiet<FOLLOWUP_UNTIL_H and not is_admin(uid): out.append((uid,fn,int(quiet)))
+    return out[:min(limit,room)]
+
+async def followup_message(uid,first_name):
+    """متن پیگیری از روی وضع همین لحظه: گوشی‌هایی که دیده و هنوز موجودند."""
+    xs=[x for x in focus.items_of(await focus_of(uid)) if x["model"]]
+    phones=[(focus.label(x),catalog.fmt_price(x["price"])) for x in xs[:3]]
+    return desk.followup_text(first_name,phones,(await hot_signals(uid))["product"] if not phones else "")
+
+async def followup_tick(bot):
+    if not get_setting("followup") or not is_open(): return
+    for uid,fn,hours in await followup_due():
+        text=await followup_message(uid,fn)
+        g=await hot_signals(uid)
+        why="، ".join(x for x,ok in (("قیمت دیده",g["look"]),("شرایط خرید پرسیده",g["buy"]),("آدرس یا تماس خواسته",g["visit"])) if ok)
+        await db.execute("INSERT OR REPLACE INTO followups(user_id,ts,text,status) VALUES(?,?,?,'offered')",(uid,gregorian_now(),text))
+        await db.commit()
+        card=desk.followup_card(fn,hours,why,text)
+        rows=[[InlineKeyboardButton("📤 همین را بفرست",callback_data=f"fus_{uid}"),
+               InlineKeyboardButton("✖️ لازم نیست",callback_data=f"fun_{uid}")]]
+        gid=support_group(); tid=await topic_of(uid) if gid else 0
+        try:
+            if tid:
+                await bot.send_message(gid,card,parse_mode="HTML",message_thread_id=tid,reply_markup=InlineKeyboardMarkup(rows))
+            else:
+                rows.append([InlineKeyboardButton("✍️ خودم می‌نویسم",callback_data=f"chat_{uid}")])
+                await bot.send_message(OWNER_ID,card,parse_mode="HTML",reply_markup=InlineKeyboardMarkup(rows))
+        except Exception as e: logger.warning(f"followup card {uid}: {e}")
+
+async def followup_cb(query,ctx):
+    """«بفرست» یا «لازم نیست» زیر کارت پیگیری."""
+    kind,uid_=query.data.split("_",1); uid=int(uid_); bot=ctx.bot
+    async with db.execute("SELECT text,status FROM followups WHERE user_id=?",(uid,)) as c: r=await c.fetchone()
+    async def close(note):
+        try: await query.message.edit_reply_markup(None)
+        except Exception: pass
+        await query.answer(note,show_alert=True)
+    if not r or r[1]!="offered": return await close("این پیگیری قبلاً انجام یا بسته شده")
+    async def mark(status):
+        await db.execute("UPDATE followups SET status=? WHERE user_id=?",(status,uid)); await db.commit()
+    if kind=="fun": await mark("skipped"); return await close("✖️ فرستاده نشد")
+    async with db.execute("SELECT first_name,open_msg_at,human_until,last_seen FROM users WHERE user_id=?",(uid,)) as c: u=await c.fetchone()
+    if not u or u[1] or (u[2] or 0)>time.time() or _wait_min(u[3])<30:
+        await mark("stale"); return await close("مشتری دوباره پیام داده یا گفتگو دست همکار است؛ این متن فرستاده نشد")
+    fresh=await followup_message(uid,u[0])
+    if fresh!=r[0]:          # قیمت یا موجودی از وقت ساخت کارت عوض شده: متن تازه، و تأیید دوباره
+        await db.execute("UPDATE followups SET text=? WHERE user_id=?",(fresh,uid)); await db.commit()
+        try: await query.message.edit_text(desk.followup_card(u[0],max(1,_wait_min(u[3])//60),"قیمت یا موجودی تازه شد",fresh),
+                                           parse_mode="HTML",reply_markup=query.message.reply_markup)
+        except Exception as e: logger.debug(f"followup edit: {e}")
+        return await query.answer("قیمت یا موجودی عوض شده؛ متن تازه را ببینید و دوباره بزنید",show_alert=True)
+    try: await bot.send_message(uid,fresh)
+    except Forbidden:
+        await mark_left(uid); await mark("failed"); return await close("🚪 این مشتری ربات را بلاک یا حذف کرده؛ نرسید")
+    except Exception as e:
+        logger.warning(f"followup send {uid}: {e}"); return await query.answer("❌ ارسال نشد؛ دوباره بزنید",show_alert=True)
+    await mark("sent")
+    st=await focus_of(uid)
+    if len([x for x in focus.items_of(st) if x["model"]])==1: st["offer"]="install"; await focus_save(uid)      # «آره» = حساب اقساط
+    r_=_recent.setdefault(uid,[]); r_.append(("ربات",_plain(fresh,500))); del r_[:-10]
+    await close("📤 برای مشتری رفت")
+    await topic_note(bot,uid,f"📤 پیگیری برای مشتری رفت · {query.from_user.first_name or ''}")
 
 async def _acked_before(uid,at):
     """بعد از ری‌استارت: اگر کارت همین انتظار هست، «پیامتون رسید» هم قبلاً رفته."""

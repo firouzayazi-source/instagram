@@ -63,3 +63,24 @@ def board(rows, limit=15, now=""):
     if len(rows) > 10:
         out.append(f"{RLM}و {fa(len(rows) - 10)} نفر دیگر")
     return "\n".join(out + ["", f"{RLM}<i>روی اسم بزنید تا گفتگویش باز شود 👇</i>"])
+
+
+# ── پیگیری مشتری داغی که ساکت شده (۴ دی ۱۴۰۵): متن آماده؛ فقط با لمس تیم می‌رود
+def followup_text(first_name, phones, product=""):
+    """phones: [(برچسب، قیمت خوانا)] گوشی‌های همین گفتگو که هنوز موجودند. فقط چیزی گفته می‌شود که همین الان درست است."""
+    who = " ".join(str(first_name or "").split())[:20]
+    hi = f"سلام {who} جان 🌸" if who else "سلام 🌸"
+    if len(phones) == 1:
+        return f"{hi}\n{phones[0][0]} که پرسیده بودید هنوز موجوده ({phones[0][1]}).\nاقساطش رو براتون حساب کنم؟"
+    if phones:
+        rows = "\n".join(f"• {n}: {p}" for n, p in phones[:3])
+        return f"{hi}\nاین گوشی‌ها که دیدید هنوز موجودن:\n{rows}\nکدوم رو براتون قسطی حساب کنم؟"
+    about = f" درباره‌ی {product}" if product else ""
+    return f"{hi}\nچند ساعت پیش{about} پرسیده بودید. اگه سؤالی مونده، همین‌جا بنویسید تا راهنمایی‌تون کنم 🙂"
+
+
+def followup_card(who, hours, why, text):
+    return "\n".join([f"{RLM}⏰ <b>مشتری داغ ساکت شده</b> · {fa(hours)} ساعت",
+                      f"{RLM}👤 {name(who)}" + (f" · {html.escape(why)}" if why else ""), "",
+                      f"{RLM}<b>متن پیشنهادی:</b>", f"<blockquote>{html.escape(text)}</blockquote>",
+                      f"{RLM}<i>بدون لمس شما چیزی فرستاده نمی‌شود. برای متن خودتان، همین‌جا بنویسید.</i>"])
