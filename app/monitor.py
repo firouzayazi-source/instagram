@@ -180,27 +180,65 @@ def funnel(c, days: int = 7, now: float | None = None) -> dict:
     }
 
 
+def tg_day(since: float) -> dict | None:
+    """روز ربات تلگرام از پایگاه خودش (فقط خواندن)؛ None اگر در دسترس نیست. متن پیام مشتری‌ها خوانده نمی‌شود."""
+    p = Path(config.TG_DATA_DIR) / "users.db"
+    if not p.exists():
+        return None
+    at = datetime.fromtimestamp(since, TEHRAN).strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        with sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=3) as t:
+            q = lambda sql, *a: t.execute(sql, a).fetchone()[0] or 0  # noqa: E731
+            waits = sorted(r[0] for r in t.execute("SELECT wait_sec FROM staff_replies WHERE ts>=? AND wait_sec IS NOT NULL", (at,)))
+            return {"new": q("SELECT COUNT(*) FROM users WHERE joined_at>=?", at),
+                    "people": q("SELECT COUNT(DISTINCT user_id) FROM events WHERE key='_msg' AND ts>=?", at),
+                    "msgs": q("SELECT COUNT(*) FROM events WHERE key='_msg' AND ts>=?", at),
+                    "miss": q("SELECT COUNT(*) FROM events WHERE key='_miss' AND ts>=?", at),
+                    "hot": q("SELECT COUNT(DISTINCT user_id) FROM events WHERE key='_hot' AND ts>=?", at),
+                    "staff": q("SELECT COUNT(*) FROM staff_replies WHERE ts>=?", at),
+                    "wait": waits[len(waits) // 2] if waits else None,
+                    "open": q("SELECT COUNT(*) FROM users WHERE COALESCE(open_msg_at,'')<>''")}
+    except sqlite3.Error:
+        return None
+
+
+R = "\u200f"      # هر خط راست‌به‌چپ شروع شود؛ عدد و ایموجی ترتیبش را عوض نکند
+
+
 def digest_text(c, now: float | None = None) -> str:
+    """گزارش شب: اول کاری که مانده، بعد هر کانال؛ عدد صفر نشان داده نمی‌شود، چون فقط شلوغی است."""
     now = now or time.time()
     f = funnel(c, 1, now)
     day = datetime.fromtimestamp(now, TEHRAN)
     start = day.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     st = [json.loads(r[0]) for r in c.execute("SELECT metrics FROM story_stats WHERE posted_at>=?", (start,))]
+    tg = tg_day(start)
+    row = lambda icon, label, n, extra="": [f"{icon} {label}: {fa(n)}{extra}"] if n else []  # noqa: E731
+    left = row("🔴", "منتظر جواب در تلگرام", (tg or {}).get("open"), " (تاپیک «📥 منتظر جواب»)") + \
+        row("🔴", "منتظر جواب در دایرکت", f["waiting"], " (پنل ← صندوق)") + \
+        row("⚠️", "ارسال ناموفق اینستاگرام", f["send_errors"], " (پنل ← صندوق)")
     n_ig, n_all = f["orders_ig"], f["orders"]
-    lines = ["📊 خلاصه‌ی امروز (همه‌ی کانال‌ها)", "", "📸 اینستاگرام",
-             f"💬 کامنت تازه: {fa(f['comments'])} · جواب خودکار: {fa(f['auto_public'])} · دایرکت خودکار: {fa(f['auto_dms'])}",
-             f"📩 دایرکت دریافتی: {fa(f['dm_in'])} · منتظر جواب: {fa(f['waiting'])}"]
-    if f["tg_entries"] is not None:
-        lines.append(f"🚪 مشتری تازه‌ی ربات تلگرام از لینک اینستاگرام: {fa(f['tg_entries'])}")
+    sale = row("🛒", "سفارش تازه", n_all, f" (اینستاگرام {fa(n_ig)}، تلگرام و بله {fa(n_all - n_ig)})" if n_all else "") + \
+        row("🔥", "مشتری داغ", (tg or {}).get("hot"))
+    bot = []
+    if tg:
+        bot = row("👥", "مشتری‌هایی که نوشتند", tg["people"], f" ({fa(tg['msgs'])} پیام)") + \
+            row("🆕", "مشتری تازه", tg["new"], f" ({fa(f['tg_entries'])} نفر از لینک اینستاگرام)" if f["tg_entries"] else "") + \
+            row("🤔", "پیامی که ربات نفهمید", tg["miss"]) + \
+            row("🧑‍💼", "جواب همکارها", tg["staff"], f"، میانه‌ی انتظار {fa(max(1, round(tg['wait'] / 60)))} دقیقه" if tg["wait"] is not None else "")
+    elif f["tg_entries"]:
+        bot = row("🚪", "مشتری تازه‌ی ربات از لینک اینستاگرام", f["tg_entries"])
+    ig = row("📩", "دایرکت دریافتی", f["dm_in"]) + row("💬", "کامنت تازه", f["comments"]) + \
+        row("↩️", "جواب خودکار زیر کامنت", f["auto_public"]) + row("✉️", "دایرکت خودکار", f["auto_dms"])
     if st:
         views = [m.get("views") or 0 for m in st]
-        lines.append(f"📱 استوری امروز: {fa(len(st))} عدد · میانگین ویو {fa(sum(views) / len(views))}")
-    lines += ["", f"🛒 سفارش تازه: {fa(n_all)}" + (f" (اینستاگرام {fa(n_ig)} · تلگرام و بله {fa(n_all - n_ig)})" if n_all else "")]
-    if f["send_errors"]:
-        lines.append(f"⚠️ ارسال ناموفق: {fa(f['send_errors'])} (پنل ← صندوق)")
-    if f["waiting"]:
-        lines.append("\nدایرکت‌های منتظر را در پنل ← صندوق ببینید.")
-    return "\n".join(lines)
+        ig += [f"📱 استوری: {fa(len(st))} عدد، میانگین {fa(sum(views) / len(views))} بازدید"]
+    names = ("دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه", "یکشنبه")
+    out = [f"📊 گزارش {names[day.weekday()]} (همه‌ی کانال‌ها)"]
+    for title, lines in (("📌 مانده برای شما", left or ["✅ هیچ پیامی بی‌جواب نمانده"]), ("💰 فروش", sale or ["امروز سفارشی ثبت نشد"]),
+                         ("✈️ ربات تلگرام", bot or ["امروز کسی ننوشت"]), ("📸 اینستاگرام", ig or ["امروز خبری نبود"])):
+        out += ["", title] + ["   " + x for x in lines]
+    return "\n".join(R + x if x else "" for x in out)
 
 
 def digest_due(c, now: float | None = None) -> bool:

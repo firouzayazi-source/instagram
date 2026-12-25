@@ -8,6 +8,7 @@ import apple_db    # دانشنامه‌ی همه‌ی محصولات اپل (م
 import tradein     # تخمین اولیه‌ی قیمت گوشی کارکرده‌ی مشتری با جدول صاحب فروشگاه
 import profanity   # تشخیص فحش و توهین
 import advice      # راهنمای آفلاین خرید و مشکل‌های رایج (مشترک با اینستاگرام)
+import desk        # متن کارت انتظار و فهرست «منتظر جواب» در گروه تیم
 import focus       # موضوع گفتگو: گوشی‌هایی که حرفشان است (مشترک با اینستاگرام)
 import dialog      # موقعیت‌ها و سؤال‌های ادامه‌دار (مشترک با اینستاگرام)
 import catalog     # لیست کالای زنده از سایت (stland.ir)
@@ -723,6 +724,7 @@ async def init_db():
         CREATE TABLE IF NOT EXISTS searches(
             ts TEXT,user_id INTEGER,q TEXT,found INTEGER);
         CREATE INDEX IF NOT EXISTS idx_srch_ts ON searches(ts);
+        CREATE TABLE IF NOT EXISTS wait_cards(user_id INTEGER PRIMARY KEY,mid INTEGER,at TEXT);
         CREATE TABLE IF NOT EXISTS conv_focus(user_id INTEGER PRIMARY KEY,state TEXT,ts REAL);
         CREATE TABLE IF NOT EXISTS waitlist(
             user_id INTEGER,product TEXT,ts TEXT,
@@ -888,7 +890,7 @@ async def to_topic(bot,user,card,send=None,note=""):
         try:
             if new:
                 name=" ".join(x for x in (user.first_name,f"@{user.username}" if user.username else "") if x)
-                t=await bot.create_forum_topic(gid,_fit(f"{name or '—'} · {user.id}",120))
+                t=await bot.create_forum_topic(gid,_fit(name or f"مشتری {user.id}",120))      # شناسه در کارت اول هست؛ اسم کوتاه خواناتر
                 tid=t.message_thread_id; await set_topic(user.id,tid)
                 await bot.send_message(gid,await topic_head(user),parse_mode="HTML",message_thread_id=tid)
             if send: await send(gid,tid)
@@ -1066,7 +1068,11 @@ async def tx_flush(bot,user):
                     for k in sorted(_tx_fix,key=lambda k:_tx_fix[k]["ts"])[:100]: _tx_fix.pop(k,None)
                 kb=InlineKeyboardMarkup([[InlineKeyboardButton("✏️ جواب درست نبود، اصلاحش کنم",callback_data=f"txfix_{tok}")]])
         text="\n".join(lines)
-    async def post(gid,tid): await bot.send_message(gid,text,parse_mode="HTML",message_thread_id=tid,reply_markup=kb)
+    waiting=not replies or any(w in replies[0] for w in _UNSURE)
+    if support_group() and not menu_tap and waiting:      # منتظر شما یا نامطمئن: جواب آماده همین‌جا، یک لمس
+        kb=InlineKeyboardMarkup((await quick_rows(user.id,t["q"]))[:2]+(list(kb.inline_keyboard) if kb else []))
+    async def post(gid,tid):      # فقط چیزی که به شما کار دارد صدا می‌دهد
+        await bot.send_message(gid,text,parse_mode="HTML",message_thread_id=tid,reply_markup=kb,disable_notification=not (waiting or t["urgent"]))
     in_topic=False
     try: in_topic=await to_topic(bot,user,None,post)
     except Exception as e: logger.error(f"transcript {user.id}: {e}")
@@ -1209,6 +1215,7 @@ async def mark_open(uid):
         "UPDATE users SET open_msg_at=? WHERE user_id=? AND COALESCE(open_msg_at,'')=''",
         (gregorian_now(),uid))
     await db.commit()
+    global _desk_dirty; _desk_dirty=True
 
 async def mark_answered(uid,staff=None):
     """staff: مدیری که جواب داد — زمان انتظار مشتری برای گزارش عملکرد تیم ثبت می‌شود."""
@@ -1225,6 +1232,7 @@ async def mark_answered(uid,staff=None):
         except Exception as e: logger.debug(f"staff log: {e}")
     await db.execute("UPDATE users SET open_msg_at='',reminded=0 WHERE user_id=?",(uid,))
     await db.commit()
+    global _desk_dirty; _desk_dirty=True
 
 async def open_count():
     return await _cnt("SELECT COUNT(*) FROM users WHERE COALESCE(open_msg_at,'')<>''")
@@ -4055,6 +4063,9 @@ async def callbacks(update:Update,ctx:ContextTypes.DEFAULT_TYPE):
             human_until.pop(cu,None); set_human(cu,ctx.bot)   # pop تا خبرِ ورود در تاپیک بیاید
             await query.answer("🧑‍💼 گفتگو دست شماست")
         return
+    if data.startswith(("qa_","qdone_","qbot_")) and query.message:
+        if (support_group() and query.message.chat.id==support_group()) or is_admin(uid): await desk_cb(query,ctx)
+        return
     if data.startswith("tc_") and is_admin(uid):
         await teach_callback(query,data); return
     if data.startswith("sg_") and is_admin(uid):
@@ -5504,6 +5515,11 @@ class _ProxyChat:
     def __init__(self,bot,chat_id): self.bot=bot; self.chat_id=chat_id
     async def reply_text(self,text,**kw):  return await self.bot.send_message(self.chat_id,text,**kw)
     async def reply_photo(self,photo,**kw): return await self.bot.send_photo(self.chat_id,photo=photo,**kw)
+    async def reply_venue(self,**kw): return await self.bot.send_venue(self.chat_id,**kw)
+    async def reply_location(self,**kw): return await self.bot.send_location(self.chat_id,**kw)
+    @property
+    def chat(self): return self
+    async def send_action(self,action,**kw): return await self.bot.send_chat_action(self.chat_id,action)
 
 def _replied_text(src,target):
     """متنِ سؤالی که مدیر رویش جواب داد: اگر روی خودِ پیامِ فورواردشده
@@ -5596,7 +5612,7 @@ async def deliver_reply(ctx,msg,target,src):
             await msg.reply_text(f"❌ ارسال نشد: {e}"); raise ApplicationHandlerStop
         it["hits"]=it.get("hits",0)+1; await save_faq()
         await link_thread(msg.chat_id,msg.message_id,target)
-        await mark_answered(target,staff=getattr(msg.from_user,'id',None)); set_human(target,ctx.bot)
+        await mark_answered(target,staff=getattr(msg.from_user,'id',None)); set_human(target,ctx.bot); await wait_card_done(ctx.bot,target)
         await _ok_mark(ctx.bot,msg,f"✅ «{faq_title(it)}» ارسال شد")
         # جواب # یعنی «این سؤال همان نیت است» — دستیار همین را یاد می‌گیرد
         lt=_replied_text(src,target)
@@ -5623,7 +5639,7 @@ async def deliver_reply(ctx,msg,target,src):
         raise ApplicationHandlerStop
     # پاسخ خودِ مدیر هم به همین مشتری گره می‌خورد تا رشته ادامه پیدا کند
     await link_thread(msg.chat_id,msg.message_id,target)
-    await mark_answered(target,staff=getattr(msg.from_user,'id',None)); set_human(target,ctx.bot)
+    await mark_answered(target,staff=getattr(msg.from_user,'id',None)); set_human(target,ctx.bot); await wait_card_done(ctx.bot,target)
     await _ok_mark(ctx.bot,msg)
     # جوابِ متنیِ مدیر به سؤالی که دستیار نفهمیده بود، کنار همان سؤال
     # می‌نشیند تا در پنل با یک تپ «نیت» شود
@@ -6076,7 +6092,7 @@ async def seed_intents():
 def brain_intents():
     return brain.with_sections(faq,lambda k: bool(((responses or {}).get(k) or "").strip()))
 
-def topic_item(iid):
+def intent_item(iid):
     """نیت پیش‌فرض، یا جواب خود صاحب فروشگاه برای همان موضوع (نیت پیش‌فرض شاید روی این سرور نباشد)."""
     return faq_item(iid) or brain.resolve(iid,brain_intents())
 
@@ -6129,7 +6145,7 @@ async def topic_note(bot,uid,text,kb=None):
     """یک خط وضعیت در تاپیکِ مشتری؛ بی‌گروه یا بی‌تاپیک کاری نمی‌کند."""
     gid=support_group(); tid=await topic_of(uid) if gid else 0
     if not tid: return
-    try: await bot.send_message(gid,text,message_thread_id=tid,reply_markup=kb)
+    try: await bot.send_message(gid,text,message_thread_id=tid,reply_markup=kb,disable_notification=True)    # خط وضعیت، بی‌صدا
     except Exception as e: logger.debug(f"topic_note {uid}: {e}")
 
 async def _save_human(uid,bot=None):
@@ -6156,26 +6172,175 @@ async def load_human():
     async with db.execute("SELECT user_id,human_until FROM users WHERE human_until>?",(time.time(),)) as c:
         human_until.update({u:t for u,t in await c.fetchall()})
 
-async def _human_wait_loop(bot):
-    """مشتری‌ای که گفتگویش دست همکار است و ۱۰ دقیقه بی‌جواب مانده: یک‌بار
-    «پیامتون رسید» می‌گیرد و تاپیکش هشدار — تا هیچ پیامی گم نشود."""
-    while True:
-        await asyncio.sleep(60)
+# ── میز کار تیم (۴ دی ۱۴۰۵، desk.py): یک کارت انتظار در تاپیک مشتری که سر جایش به‌روز می‌شود، دکمه‌های جواب آماده،
+# و تاپیک «📥 منتظر جواب» که همه‌ی منتظرها را با میان‌بر به گفتگویشان نشان می‌دهد
+_desk_dirty = True         # چیزی عوض شد: فهرست زودتر تازه شود
+_card_text: dict = {}      # uid → متن فعلی کارت (ویرایش بیهوده نکنیم)
+_board_text = ""
+QUICK_BASE = ("i_install","i_address","i_hours","i_shipping","i_payment","i_warranty")
+
+def _wait_min(at):
+    try: return max(0,int((datetime.now(IRAN_TZ).replace(tzinfo=None)-datetime.strptime(at,"%Y-%m-%d %H:%M:%S")).total_seconds()//60))
+    except Exception: return 0
+
+def open_question(uid):
+    """آخرین حرف مشتری (تا ۲۴ ساعت) برای کارت و فهرست."""
+    lq,lt=_last_q.get(uid),last_text.get(uid)
+    x=max((t for t in (lq,lt) if t and time.time()-t[1]<24*3600),key=lambda t:t[1],default=None)
+    return x[0] if x else next((t for who,t in reversed(_recent.get(uid,[])) if who=="مشتری"),"")
+
+async def quick_rows(uid,q=""):
+    """جواب‌های آماده‌ای که با یک لمس برای مشتری می‌روند: اول چیزی که به سؤالش می‌خورد، بعد پرکاربردها."""
+    its=brain_intents(); ids=[]
+    if q:
         try:
-            if not is_open(): continue
-            cut=(datetime.now(IRAN_TZ)-timedelta(minutes=WAIT_ACK_MIN)).strftime("%Y-%m-%d %H:%M:%S")
-            async with db.execute("SELECT user_id,open_msg_at FROM users WHERE "
-                                  "COALESCE(open_msg_at,'')<>'' AND open_msg_at<? AND human_until>?",
-                                  (cut,time.time())) as c:
-                rows=await c.fetchall()
-            for uid,ts in rows:
-                if _wait_acked.get(uid)==ts: continue
-                _wait_acked[uid]=ts
+            best=brain.match(brain.spell(q,its) or q,its)[0]
+            ids=[x["id"] for x in ([best] if best else [])+[n[0] for n in brain.near(q,its,limit=2)]]
+        except Exception as e: logger.debug(f"quick: {e}")
+    out=[]
+    if [x for x in focus.items_of(await focus_of(uid)) if x["model"]]:
+        out.append(InlineKeyboardButton("💰 قیمت همین گوشی‌ها",callback_data=f"qa_{uid}_focus"))
+    for i in dict.fromkeys(ids+list(QUICK_BASE)):
+        it=intent_item(i)
+        if not it or not it.get("enabled",True) or (it.get("action") or "") in ("human","notify","advisor","prices","compare","specs","invite","appleid") \
+                or not (it.get("answer") or it.get("action")): continue
+        out.append(InlineKeyboardButton(_fit(faq_title(it),28),callback_data=f"qa_{uid}_{it['id']}"))
+        if len(out)>=6: break
+    return [out[k:k+2] for k in range(0,len(out),2)]
+
+async def _card_get(uid):
+    async with db.execute("SELECT mid,at FROM wait_cards WHERE user_id=?",(uid,)) as c: return await c.fetchone()
+
+async def wait_card_post(bot,uid,who,at,acked=False):
+    """کارت انتظار را می‌سازد (با صدا، یک بار) یا همان را بی‌صدا به‌روز می‌کند."""
+    gid=support_group(); tid=await topic_of(uid) if gid else 0
+    if not tid: return False
+    q=open_question(uid); st=await focus_of(uid)
+    text=desk.wait_card(who,_wait_min(at),q,focus.note(st),acked,int(get_setting("sla_min") or 0))
+    r=await _card_get(uid)
+    if r and r[1]==at and _card_text.get(uid)==text: return True
+    kb=InlineKeyboardMarkup(await quick_rows(uid,q)+[[InlineKeyboardButton("✅ جواب نمی‌خواد",callback_data=f"qdone_{uid}"),
+                                                     InlineKeyboardButton("🤖 بسپار به ربات",callback_data=f"qbot_{uid}")]])
+    try:
+        if r and r[1]==at:
+            try: await bot.edit_message_text(text,chat_id=gid,message_id=r[0],parse_mode="HTML",reply_markup=kb)
+            except BadRequest as e:
+                if "not modified" not in str(e).lower(): raise
+        else:
+            m=await bot.send_message(gid,text,parse_mode="HTML",message_thread_id=tid,reply_markup=kb)
+            await db.execute("INSERT OR REPLACE INTO wait_cards(user_id,mid,at) VALUES(?,?,?)",(uid,m.message_id,at)); await db.commit()
+        _card_text[uid]=text; return True
+    except Exception as e:
+        logger.debug(f"wait card {uid}: {e}"); return bool(r)
+
+async def wait_card_done(bot,uid,how="جواب داده شد"):
+    """جواب رفت: همان کارت سبز می‌شود، نه یک پیام تازه."""
+    r=await _card_get(uid)
+    if not r: return
+    await db.execute("DELETE FROM wait_cards WHERE user_id=?",(uid,)); await db.commit(); _card_text.pop(uid,None)
+    async with db.execute("SELECT first_name FROM users WHERE user_id=?",(uid,)) as c: u=await c.fetchone()
+    try: await bot.edit_message_text(desk.done_card(u[0] if u else "",_wait_min(r[1]),how),chat_id=support_group(),
+                                     message_id=r[0],parse_mode="HTML")
+    except Exception as e: logger.debug(f"wait card done {uid}: {e}")
+
+async def board_refresh(bot):
+    """تاپیک «📥 منتظر جواب»: یک پیام که سر جایش تازه می‌شود، با میان‌بر به تاپیک هر مشتری."""
+    global _board_text
+    gid=support_group()
+    if not gid or IS_BALE: return
+    async with db.execute("SELECT user_id,first_name,open_msg_at,topic_id FROM users WHERE COALESCE(open_msg_at,'')<>'' "
+                          "AND COALESCE(is_blocked,0)=0 AND COALESCE(has_left,0)=0 ORDER BY open_msg_at") as c:
+        rows=await c.fetchall()
+    text=desk.board([(fn,_wait_min(at),open_question(uid)) for uid,fn,at,_ in rows],int(get_setting("sla_min") or 0))
+    if text==_board_text: return
+    link=str(gid).removeprefix("-100")
+    btn=[InlineKeyboardButton(_fit(f"💬 {fn or uid}",30),url=f"https://t.me/c/{link}/{tid}") for uid,fn,_,tid in rows[:10] if tid]
+    kb=InlineKeyboardMarkup([btn[k:k+2] for k in range(0,len(btn),2)]) if btn else None
+    mid,tid=settings.get("board_mid"),settings.get("board_topic")
+    try:
+        if mid:
+            try:
+                await bot.edit_message_text(text,chat_id=gid,message_id=mid,parse_mode="HTML",reply_markup=kb); _board_text=text; return
+            except BadRequest as e:
+                if "not modified" in str(e).lower(): _board_text=text; return
+                if "not found" not in str(e).lower() and "can't be edited" not in str(e).lower(): raise
+        if not rows and not tid: return           # تا وقتی کسی منتظر نبوده، تاپیک خالی نسازیم
+        for _ in range(2):
+            if not tid: tid=(await bot.create_forum_topic(gid,"📥 منتظر جواب")).message_thread_id
+            try:
+                m=await bot.send_message(gid,text,parse_mode="HTML",message_thread_id=tid,reply_markup=kb,disable_notification=True); break
+            except BadRequest as e:
+                if "thread" not in str(e).lower() and "topic" not in str(e).lower(): raise
+                tid=None                          # تیم تاپیک را پاک کرده؛ یک بار از نو
+        else: return
+        settings.update(board_topic=tid,board_mid=m.message_id); await save_settings(); _board_text=text
+    except Exception as e: logger.warning(f"board: {e}")
+
+async def desk_tick(bot):
+    """هر دقیقه: «پیامتون رسید» برای منتظرِ همکار، کارت انتظار، و فهرست."""
+    async with db.execute("SELECT w.user_id FROM wait_cards w JOIN users u ON u.user_id=w.user_id "
+                          "WHERE COALESCE(u.open_msg_at,'')<>w.at") as c:
+        for (uid,) in await c.fetchall(): await wait_card_done(bot,uid)      # از راه دیگری جواب گرفت (پنل، چت خصوصی)
+    if is_open():
+        lim=int(get_setting("sla_min") or 0)
+        async with db.execute("SELECT user_id,first_name,open_msg_at,human_until FROM users WHERE COALESCE(open_msg_at,'')<>''") as c:
+            rows=await c.fetchall()
+        for uid,fn,at,hu in rows:
+            mins,human=_wait_min(at),(hu or 0)>time.time()
+            if human and mins>=WAIT_ACK_MIN and _wait_acked.get(uid)!=at and not await _acked_before(uid,at):
+                _wait_acked[uid]=at
                 try: await bot.send_message(uid,"پیامتون رسید 🙏 همکارم به‌زودی همین‌جا جواب می‌ده.")
                 except Exception as e: logger.debug(f"wait ack {uid}: {e}")
-                await topic_note(bot,uid,f"⏰ مشتری {to_fa(WAIT_ACK_MIN)} دقیقه است منتظر جواب است — "
-                                         "«پیامتون رسید» برایش رفت.")
-        except Exception as e: logger.error(f"human_wait_loop: {e}")
+            if (human and mins>=WAIT_ACK_MIN) or (lim and lim<=mins):
+                if mins<24*60 or await _card_get(uid):
+                    await wait_card_post(bot,uid,fn,at,_wait_acked.get(uid)==at)
+    await board_refresh(bot)
+
+async def _acked_before(uid,at):
+    """بعد از ری‌استارت: اگر کارت همین انتظار هست، «پیامتون رسید» هم قبلاً رفته."""
+    r=await _card_get(uid)
+    if r and r[1]==at: _wait_acked[uid]=at; return True
+    return False
+
+async def _human_wait_loop(bot):
+    global _desk_dirty
+    n=0
+    while True:
+        await asyncio.sleep(10); n+=1
+        try:
+            if n%6==0: _desk_dirty=False; await desk_tick(bot)
+            elif _desk_dirty: _desk_dirty=False; await board_refresh(bot)
+        except Exception as e: logger.error(f"desk loop: {e}")
+
+async def desk_cb(query,ctx):
+    """دکمه‌های کارت انتظار و کارت گفتگو، داخل گروه تیم."""
+    kind,uid_,*rest=query.data.split("_",2); uid=int(uid_); bot=ctx.bot; staff=query.from_user
+    if kind=="qdone":
+        await mark_answered(uid); await wait_card_done(bot,uid,"بسته شد، جواب نمی‌خواست")
+        return await query.answer("✅ از فهرست انتظار برداشته شد")
+    if kind=="qbot":
+        await mark_answered(uid); await release_human(uid,bot,""); await wait_card_done(bot,uid,"سپرده شد به ربات")
+        return await query.answer("🤖 از پیام بعدی، ربات جواب این مشتری را می‌دهد")
+    iid=rest[0] if rest else ""
+    async with db.execute("SELECT first_name,username FROM users WHERE user_id=?",(uid,)) as c: u=await c.fetchone()
+    chat=_ProxyChat(bot,uid)
+    try:
+        if iid=="focus":
+            xs=[x for x in focus.items_of(await focus_of(uid)) if x["model"]]
+            if not xs: return await query.answer("این گوشی‌ها دیگر موجود نیستند",show_alert=True)
+            title="قیمت همین گوشی‌ها"; await chat.reply_text(focus._reply("price",xs,{},""))
+        else:
+            it=intent_item(iid)
+            if not it: return await query.answer("این جواب آماده دیگر نیست",show_alert=True)
+            title=faq_title(it)
+            await run_intent(chat,it,types.SimpleNamespace(id=uid,first_name=(u[0] if u else "") or "",username=u[1] if u else None),bot,tail=False)
+    except Forbidden:
+        await mark_left(uid); return await query.answer("🚪 این مشتری ربات را بلاک یا حذف کرده؛ نرسید",show_alert=True)
+    except Exception as e:
+        logger.error(f"quick answer → {uid}: {e}"); return await query.answer("❌ ارسال نشد؛ خودتان بنویسید",show_alert=True)
+    await mark_answered(uid,staff=staff.id); set_human(uid,bot); await wait_card_done(bot,uid)
+    await topic_note(bot,uid,f"📤 «{title}» برای مشتری رفت · {staff.first_name or ''}")
+    await query.answer(f"✅ «{title}» برای مشتری رفت")
 
 def now_fresh(c): return time.time()-(c or {}).get("ts",0)<CTX_TTL
 
@@ -6930,9 +7095,9 @@ async def _sla_loop(bot):
     while True:
         try:
             if is_open():
-                for uid,fn,at in await sla_due():
+                for uid,fn,at in ([] if support_group() and not IS_BALE else await sla_due()):      # در گروه، کارت انتظار (desk_tick)
                     _sla_sent.add((uid,at))
-                    txt=f"⏱ {fn or uid} {to_fa(get_setting('sla_min'))} دقیقه است منتظر جواب است."
+                    txt=f"{desk.RLM}⏱ {desk.FSI}{fn or uid}{desk.PDI}: {to_fa(get_setting('sla_min'))} دقیقه منتظر جواب است."
                     tid=await topic_of(uid) if support_group() else 0
                     if tid:
                         try: await bot.send_message(support_group(),txt,message_thread_id=tid)
@@ -8198,8 +8363,8 @@ async def _dialog_reply(update,ctx,msg,user,text,a,lead,mood,prod,c,dry):
         await _typing(ctx.bot,msg.chat_id)
         fix=gname in advice.REPAIR
         await msg.reply_text(_join(lead,gtext,advice.HANDOVER if fix else ""),reply_markup=main_menu())
-        if gname=="check" and topic_item("i_genuine"):
-            await run_intent(msg,topic_item("i_genuine"),user,ctx.bot,dry=dry,text=text,product=a["product"] or prod)
+        if gname=="check" and intent_item("i_genuine"):
+            await run_intent(msg,intent_item("i_genuine"),user,ctx.bot,dry=dry,text=text,product=a["product"] or prod)
         if fix and not dry: await forward_to_admin(update,ctx,ack=False,count=False)
         return True
     sit="" if custom else dialog.situation(text,c.get("intent")=="i_tradein" and time.time()-c.get("ts",0)<CTX_TTL,(a["intent"] or {}).get("id"))
@@ -8238,7 +8403,7 @@ async def _dialog_reply(update,ctx,msg,user,text,a,lead,mood,prod,c,dry):
         if q.get("model") and catalog.search(q):
             await run_intent(msg,price_item(),user,ctx.bot,lead=lead,dry=dry,text=text,product=own)
             return True
-    it=topic_item(dialog.INTENT.get(sit,""))
+    it=intent_item(dialog.INTENT.get(sit,""))
     if it and it.get("enabled",True):
         await _typing(ctx.bot,msg.chat_id)
         if (it.get("action") or "")=="human" and sit!="human":
@@ -8278,7 +8443,7 @@ async def _focus_reply(update,ctx,user,raw,text,a,lead,c):
         await focus_save(uid)
         return await forward_to_admin(update,ctx,count=False,ack_lead=_join(lead,focus.EXACT))
     r=focus.answer(text,st,inst_cfg(),iid,install=True) if top=="i_install" else None      # حساب همین گوشی، نه متن کلی
-    if top and not r and (it2:=topic_item(top)) and it2.get("enabled",True):
+    if top and not r and (it2:=intent_item(top)) and it2.get("enabled",True):
         await _typing(bot,msg.chat_id)
         await run_intent(msg,it2,user,bot,lead=lead,text=text,product=a["product"] or c.get("product",""))
         return True
