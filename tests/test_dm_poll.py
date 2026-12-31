@@ -1,5 +1,6 @@
 """خوانش دایرکت با Composio: فقط پیام‌های تازه، echo برای پیام خود پیج، پیش‌فرض فقط صندوق."""
 import asyncio
+import time
 import json
 from datetime import datetime, timezone
 
@@ -70,21 +71,23 @@ def wenv(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_polled_dm_inbox_only_until_enabled(wenv):
+async def test_polled_dm_owner_rule_answers_with_auto_reply_off(wenv):
+    """دستور خود صاحب پیج («لیست») با جواب خودکار خاموش هم می‌رود؛ پیام بی‌دستور و گفتگوی دست همکار نه."""
+    def ev(mid, user, text):
+        return {"sender": {"id": user, "username": user}, "timestamp": int(T0 * 1000),
+                "message": {"mid": mid, "text": text}, "_via": "poll"}
     with db.connect() as c:
-        db.upsert_rule(c, {"name": "قیمت", "channels": ["dm"], "triggers": [{"match": "contains", "value": "قیمت"}],
+        db.upsert_rule(c, {"name": "لیست", "channels": ["dm"], "triggers": [{"match": "contains", "value": "لیست"}],
                            "actions": {"dm_replies": ["لینک ربات"]}})
-        def ev(mid):
-            return {"sender": {"id": "u1", "username": "ali"}, "timestamp": int(T0 * 1000),
-                    "message": {"mid": mid, "text": "قیمت"}, "_via": "poll"}
-        db.add_event(c, "m:a1", "message", ev("a1"))
-        assert await worker.handle_event(wenv, db.pending_events(c)[0], c) == "skipped"
-        assert wenv.calls == [] and db.conversation_username(c, "u1") == "ali"
-        assert c.execute("SELECT COUNT(*) FROM messages WHERE direction='in'").fetchone()[0] == 1
-        db.kv_set(c, comment_poll.DM_REPLY_KEY, "1")
-        db.add_event(c, "m:a2", "message", ev("a2"))
-        row = [r for r in db.pending_events(c) if r["id"] == "m:a2"][0]
-        assert await worker.handle_event(wenv, row, c) == "done"
+
+        async def run(mid, user, text):
+            db.add_event(c, "m:" + mid, "message", ev(mid, user, text))
+            row = [r for r in db.pending_events(c) if r["id"] == "m:" + mid][0]
+            return await worker.handle_event(wenv, row, c)
+        assert await run("a1", "u1", "سلام خوبی") == "skipped" and wenv.calls == []
+        assert await run("a2", "u1", "لیست") == "done"
+        db.set_human(c, "u2", 60)
+        assert await run("a3", "u2", "لیست") == "skipped"
     assert [x[:2] for x in wenv.calls if x[0] == "dm"] == [("dm", "u1")]
 
 

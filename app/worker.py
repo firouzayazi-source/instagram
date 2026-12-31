@@ -130,12 +130,17 @@ async def handle_event(ig, row, c, extra_texts: list[str] | None = None, store_o
         handled = await handle_menu_or_form(ig, row, c, payload, inc)
         if handled:
             return handled
+    if extra_texts and inc.text:
+        inc.text = "\n".join([*extra_texts, inc.text])
+    rules_only = False
     if polled and row["kind"] != "comment":
         from . import comment_poll
         if not comment_poll.dm_reply_enabled(c):
-            return "skipped"   # دایرکت خوانده‌شده با Composio: فقط صندوق، تا صاحب پیج جواب خودکار را روشن کند
-    if extra_texts and inc.text:
-        inc.text = "\n".join([*extra_texts, inc.text])
+            # جواب خودکار خاموش: دستوری که صاحب پیج خودش ساخته («لیست») همچنان جواب می‌دهد؛ مغز، خوشامد و سفارش نه
+            if db.human_until(c, inc.user_id) or \
+                    find_rule(db.load_rules(c), inc, lambda rid, uid: db.last_hit(c, rid, inc.user_id)) is None:
+                return "skipped"
+            rules_only = True
     if not channels.enabled("instagram") or safety.active(c):
         return "ignored"   # کانال خاموش یا توقف اضطراری: پیام در صندوق ثبت می‌شود ولی پاسخ خودکار نمی‌رود
     if knowledge.is_blocked(c, inc.user_id):
@@ -143,7 +148,7 @@ async def handle_event(ig, row, c, extra_texts: list[str] | None = None, store_o
     s = ai.settings(c)
     if inc.channel == "dm" and inc.text.strip() in FEEDBACK_QR:
         return await handle_feedback(ig, row, c, payload, inc, s)
-    if inc.channel == "dm":
+    if inc.channel == "dm" and not rules_only:
         # فروش در دایرکت: دکمه‌ی «سفارش»، گفتگوی سفارش در حال انجام، یا عکس رسید
         username = db.conversation_username(c, inc.user_id)
         human = bool(db.human_until(c, inc.user_id))
@@ -169,7 +174,7 @@ async def handle_event(ig, row, c, extra_texts: list[str] | None = None, store_o
         if reason:
             await hide_comment(ig, c, payload["id"], reason)
             return "hidden"     # کامنت مخفی‌شده جواب نمی‌گیرد
-    if inc.channel == "dm" and s["welcome_text"].strip() and db.is_first_message(c, inc.user_id):
+    if inc.channel == "dm" and not rules_only and s["welcome_text"].strip() and db.is_first_message(c, inc.user_id):
         await _send(ig, c, row["id"], None, "dm", payload, inc, s["welcome_text"].strip())
     rules = db.load_rules(c)
     # «یک بار برای هر کاربر» و فاصله: برای کامنت جدا برای هر پست (کسی که ماه پیش لیست گرفته، روی پست تازه هم می‌گیرد)
