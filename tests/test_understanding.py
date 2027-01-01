@@ -173,3 +173,14 @@ def test_hard_phrases_do_not_regress(tmp_path):
     right = sum(got.get(t.strip()) in w.split("|") for t, w in rows if w != "NONE")
     assert len(wrong) <= 4, wrong
     assert right >= 0.93 * sum(w != "NONE" for _, w in rows)
+
+
+def test_hesitant_goodbye_and_number_words():
+    import brain
+    for t in ("باشه فک کنم خبر میدم", "فکرامو بکنم خبرت میکنم", "مشورت کنم خبر میدم"):
+        assert "bye" in brain.smalltalk(t)[0], t
+    for t in ("فکر کنم", "فکر کنم باتریش خرابه", "۱۳ اومد خبرم کنید", "خبر", "کی خبر میدید"):
+        assert "bye" not in brain.smalltalk(t)[0], t
+    assert "13" in brain.num_words("سیزده دارید")
+    for t in ("ساعت یازده دارید", "یازده دارم"):
+        assert "11" not in brain.num_words(t), t
