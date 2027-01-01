@@ -276,7 +276,7 @@ def smalltalk(text):
     if _HERE.match(t):
         return tags | {"greet"}, ""
     if re.search(r"خبر|فکرام|فکرم|فکرها|بکنم|مشورت", t) and _LATER.match(t):
-        return tags | {"bye"}, ""
+        return tags | {"later"}, ""
     for rx, tag in ((_THANKS, "thanks"), (_BYE, "bye"), (_HOW, "how"), (_WHO, "who")):
         if rx.search(t):
             tags.add(tag)
@@ -820,7 +820,7 @@ TOPIC = {"i_install": ("section:3", "قسط اقساط قسطی اقساطی"), 
          "i_hours": ("hours", "ساعت تعطیل"), "i_shipping": ("", "ارسال تیپاکس"), "i_warranty": ("", "گارانتی ضمانت"),
          "i_tradein": ("", "معاوضه تعویض میخرید بفروشم"), "i_registry": ("", "رجیستر رجیستری"), "i_discount": ("", "تخفیف"),
          "i_payment": ("", "پرداخت کارتخوان"), "i_return": ("", "مرجوع مرجوعی برگشت عودت"), "i_genuine": ("", "اصل اصالت تعمیری"),
-         "i_about": ("", "معتبر اعتماد"), "i_order": ("", "سفارش"), "i_human": ("human", "همکار ادمین"), "i_notify": ("notify", "خبر"),
+         "i_trust": ("", "معتبر اعتماد"), "i_order": ("", "سفارش"), "i_human": ("human", "همکار ادمین"), "i_notify": ("notify", "خبر"),
          "i_photo": ("", "عکس"), "i_software": ("", "ایکلود"), "i_condition": ("", "استوک کارکرده"), "i_owner": ("", "مدیر"),
          "i_advisor": ("advisor", "مشاوره"), "i_accessory": ("", "جانبی شارژر")}
 
@@ -1020,6 +1020,7 @@ SMALLTALK_REPLIES = {
                "خواهش می‌کنم، خوشحال شدم کمک کنم 🙂"],
     "bye": ["خدانگهدار 👋 هر وقت سؤالی داشتید همین‌جا هستم.",
             "به امید دیدار 🌸 منتظرتون هستیم."],
+    "later": ["حتماً، راحت باشید 🌸 هر سؤالی بود همین‌جا بپرسید."],
     "laugh": ["😄", "🙂"],
     "no": ["باشه 🙂 هر سؤال دیگه‌ای داشتید بپرسید."],
     "yes_nothing": ["بفرمایید 🙂 چه کمکی از دستم برمیاد؟"],

@@ -531,7 +531,7 @@ def _decide(text: str, username: str | None = None, product_hint: str = "", budg
     if not a["rest"] and tags:
         if "who" in tags:
             return "reply", _join(lead, brain.who_reply(SHOP_NAME)), "greeting", 1.0, ""
-        for t in ("thanks", "bye", "how", "laugh", "no"):
+        for t in ("thanks", "bye", "later", "how", "laugh", "no"):
             if t in tags:
                 return "reply", _join(lead, brain.say(t)), "thanks" if t == "thanks" else "greeting", 1.0, ""
         if "greet" in tags:
