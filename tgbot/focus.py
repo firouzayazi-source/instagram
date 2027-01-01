@@ -41,6 +41,13 @@ _ORD = [(re.compile(rf"{S}(?:اولی|اولیه|اولیش|شماره (?:1|یک
         (re.compile(rf"{S}(?:اخری|اخریه|اخریش){E}"), -1)]
 _CHEAP = re.compile(rf"{S}(?:ارزونه|ارزونش|ارزونترش|ارزون ?ترینش|ارزونتره|ارزون تره|ارزونترینش){E}")
 _DEAR = re.compile(rf"{S}(?:گرونه|گرونش|گرونترش|گرون ?ترینش|گرونتره){E}")
+# «گرونه»، «خیلی گرونه که»: اعتراض به قیمت است، نه انتخاب گران‌ترینِ لیست (عکس صاحب پیج، ۱۱ دی)؛ «اون گرونه»، «گرونه چنده» انتخاب است
+_COSTLY = re.compile(r"^(?:(?:خیلی|خب|وای|اوه|چقدر|چقد|چه|یکم|یه کم|انقدر|اینقدر|نه|ولی|اخه|قیمتش|واقعا|بابا|داداش|باز|هنوز)\s+)*گرونه"
+                     r"(?:\s+(?:که|برام|برای من|واسم|خیلی|دیگه|بابا|داداش|عزیز|واقعا|قیمتش|نسبت به بازار))*$")
+# «باتری بالا می‌خوام»، «باتری بهتر ندارید؟»: گوشی با باتری بهتر می‌خواهد، نه تکرار درصد همین‌ها
+_HIGH_BAT = re.compile(r"(?:باتری|هلث)\S*\s+(?:\S+\s+)?(?:بالا|بالاتر|بهتر|سالم|سالمتر|سالم تر|قوی|قویتر|قوی تر|خوب|بیشتر|نو تر)(?!\S)"
+                       r"(?:\s+(?:می ?خوام|می ?خواستم|می ?خواهم|لازم دارم|باشه|ن?دارید|ن?دارین|ن?داری|بدید|بدین|معرفی\S*|چی|هم|رو|نیست|هست|تر|موجوده?|بفرست\S*)(?!\S))*$")
+GOOD_BAT = 85
 _AWAY = re.compile(rf"{S}(?:فرق\S*|تفاوت\S*|مقایسه\S*|بهتر\S*|بهترین|پیشنهاد\S*|کدوم\S*|کدام\S*|بودجه\S*|لیست|تخفیف|عوض|تعویض|معاوضه|گوشیم|گوشیمو|موبایلم)")
 _VERSUS = re.compile(rf"{S}(?:فرقشون|فرق ?(?:این|اینا|اینها|دوتاش|دو تاش)\S*|تفاوتشون|مقایسه\S*|کدومش|کدومشون|کدوم(?: \S+)? بهتره?)\S*")
 _WHICH = re.compile(rf"{S}(?:کدوم|کدومش|کدومشون|کدومو|کدوما|کدام|کدو){E}")
@@ -178,6 +185,40 @@ _HEAD = {"battery": "🔋 سلامت باتری", "price": "💰 قیمت", "col
          "warranty": "🛡 گارانتی", "state": "🔍 وضعیت", "left": "📦 موجودی"}
 
 
+def _sep(x):
+    """اسم کالا و «:»؛ بعد از رنگ انگلیسی، دونقطه را سر جای فارسی‌اش نگه می‌دارد."""
+    t = label(x)
+    return t + ("\u200f:" if re.search(r"[A-Za-z]$", t) else ":")
+
+
+def _high_battery(text, state, q):
+    """گوشی‌های موجود با باتری بهتر: اول همان مدلی که حرفش است؛ اگر باتری خوبی ندارد صادقانه می‌گوید و نزدیک‌ترین‌ها از نظر قیمت را می‌آورد."""
+    bat = lambda x: catalog._battery(x) or 0
+    row = lambda x: f"• {_sep(x)} {catalog.fa(bat(x))}%، {catalog.fmt_price(x['price'])}"
+    every = [x for x in catalog.search({"phone": True}) if bat(x) and x["price"]]
+    models = {q["model"]} if q.get("model") else {x["model"] for x in items_of(state, "list") if x["model"]} if state else set()
+    own = sorted((x for x in every if x["model"] in models), key=lambda x: (-bat(x), x["price"]))
+    good = [x for x in own if bat(x) >= GOOD_BAT][:3]
+    if good:
+        head, xs = "🔋 از همین‌ها، باتری‌های بالاتر:" if len(good) > 1 else "🔋 از همین‌ها، بهترین باتری:", good
+    else:
+        rest = [x for x in every if x["model"] not in models and bat(x) >= max(GOOD_BAT, bat(own[0]) + 1 if own else 0)]
+        near = own[0]["price"] if own else 0
+        xs = sorted(sorted(rest, key=lambda x: abs(x["price"] - near))[:3], key=lambda x: x["price"])
+        if own:
+            head = f"🔋 بالاترین باتری بین {'آیفون‌های ' + catalog.model_name(own[0]['model']).replace('آیفون ', '') if len(models) == 1 else 'همین گوشی‌ها'}، {catalog.fa(bat(own[0]))}٪ه:\n{row(own[0])}"
+            head += "\n\nبا باتری بالاتر، نزدیک به همین قیمت این‌ها رو داریم:" if xs else "\n\nفعلاً باتری بالاتر از این تو کارکرده‌ها موجود نیست."
+            if not xs:
+                show(state, own[:1])
+                return {"text": head, "html": False, "items": own[:1]}
+        else:
+            head = f"🔋 گوشی‌های موجود با باتری {catalog.fa(GOOD_BAT)}٪ به بالا، از ارزان‌ترین:"
+        if not xs:
+            return None
+    show(state, xs); state["ask"] = "battery"
+    return {"text": head + "\n" + "\n".join(map(row, xs)), "html": False, "items": xs}
+
+
 def _reply(ask, xs, state, text):
     """متن جواب یک سؤال درباره‌ی همین کالاها."""
     xs = [x for x in xs if x["model"]] or xs
@@ -189,9 +230,9 @@ def _reply(ask, xs, state, text):
             return f"🎨 رنگ‌های موجود {catalog.model_name(m)}: " + "، ".join(cols)
     pre = f"{catalog.model_name(state['asked'])} الان موجود نیست؛ درباره‌ی گوشی‌هایی که فرستادم:\n" if state.get("asked") else ""
     if len(xs) == 1:
-        out = f"{_HEAD[ask]} {label(xs[0])}: {_value(ask, xs[0])}"
+        out = f"{_HEAD[ask]} {_sep(xs[0])} {_value(ask, xs[0])}"
     else:
-        out = f"{_HEAD[ask]}:\n" + "\n".join(f"• {label(x)}: {_value(ask, x)}" for x in xs[:MAX_SHOW])
+        out = f"{_HEAD[ask]}:\n" + "\n".join(f"• {_sep(x)} {_value(ask, x)}" for x in xs[:MAX_SHOW])
         if len(xs) > MAX_SHOW:
             out += f"\nو {catalog.fa(len(xs) - MAX_SHOW)} گوشی دیگه؛ اسم مدل رو بنویسید تا همون رو بگم."
         if _WHICH.search(brain.norm(text)) and ask in ("battery", "price"):      # «باتری کدوم بهتره؟»
@@ -290,6 +331,13 @@ def answer(text, state, cfg=None, intent_id="", install=False):
             return {"text": body, "html": False, "kind": "compare", "items": some}
     if state and state.pop("offer", "") == "install" and brain._YES.match(t):
         install = True
+    if state is not None and catalog.items and n <= 8 and not dialog.is_trade(text) and not q.get("battery") and not q.get("acc") \
+            and not re.search(rf"{S}(?:گوشیم|گوشیمو|موبایلم|چجوری|چطور\S*|کدوم\S*){E}", t) and _HIGH_BAT.search(t):
+        r = _high_battery(text, state, q)
+        if r:
+            return r
+    if _COSTLY.match(t):
+        return None
     if not state or not catalog.items or n > 14 or not n or dialog.is_trade(text) or q.get("acc") \
             or (_AWAY.search(t) and not (_WHICH.search(t) and ask_of(text) in ("battery", "price", "color", "storage"))):
         return None
@@ -354,7 +402,7 @@ def answer(text, state, cfg=None, intent_id="", install=False):
     if facts:
         state.update(last="item", ts=time.time())
         return {"text": facts, "html": False, "items": phones}
-    if not ask and clear and n <= 4 and (not intent_id or intent_id in _OK):
+    if not ask and clear and n <= 4 and (not intent_id or intent_id in _OK or re.search(rf"{S}(?:ارزون|گرون)\S* رو{E}", t)):
         ask = "price"                        # «دومی»، «مشکیه»: همان را نشان بده
     if not ask or (intent_id and intent_id not in _OK and not clear and not _ITSELF.search(t) and not _WHICH.search(t)):
         return None
