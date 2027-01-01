@@ -36,6 +36,9 @@ CATALOG = [
     ("شارژر 20 وات اپل", None, None, None, None, 2_500_000, "شارژر", None),
     ("قاب سیلیکونی آیفون 13", None, None, None, None, 900_000, "قاب", None),
 ]
+HEALTH = {"آیفون 12 128": {"باتری": "تعویض شده — بدون پیغام", "باز شدن و تعمیر": "فقط برای همان تعویضِ قطعه، بدون تعمیر"},      # متن واقعی سایت
+          "آیفون 12 256 گیگ": {"باتری": "اصلی و سالم", "باز شدن و تعمیر": "باز نشده"},
+          "آیفون 13 128": {"باتری": "اصلی و سالم", "باز شدن و تعمیر": "باز نشده"}}
 SECTIONS = {"1": "شبکه‌های اجتماعی ما", "2": "سایت ما", "3": "شرایط کلی اقساط", "4": "شماره تماس ما", "5": "نشانی فروشگاه ما"}
 DEFER = re.compile(r"⟦(?:AI|همکار)⟧|متوجه نشدم|مطمئن نیستم درست فهمیده")
 
@@ -94,6 +97,8 @@ async def main():
                           "attributes": [{"name": k, "terms": [{"name": v}]} for k, v in
                                          (("مدل", m), ("حافظه", g), ("رنگ", c), ("وضعیت", s), ("سلامت باتری", b)) if v]})
              for i, (n, m, g, c, s, p, cat, b) in enumerate(CATALOG, 1)]
+    for x in items:
+        x["health"] = HEALTH.get(x["name"])
     C.set_items(items); C.updated = time.time()
     with open("catalog.json", "w", encoding="utf-8") as f:
         json.dump({"items": items, "updated": time.time()}, f, ensure_ascii=False)

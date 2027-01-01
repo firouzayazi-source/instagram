@@ -48,6 +48,13 @@ _COSTLY = re.compile(r"^(?:(?:خیلی|خب|وای|اوه|چقدر|چقد|چه|�
 _HIGH_BAT = re.compile(r"(?:باتری|هلث)\S*\s+(?:\S+\s+)?(?:بالا|بالاتر|بهتر|سالم|سالمتر|سالم تر|قوی|قویتر|قوی تر|خوب|بیشتر|نو تر)(?!\S)"
                        r"(?:\s+(?:می ?خوام|می ?خواستم|می ?خواهم|لازم دارم|باشه|ن?دارید|ن?دارین|ن?داری|بدید|بدین|معرفی\S*|چی|هم|رو|نیست|هست|تر|موجوده?|بفرست\S*)(?!\S))*$")
 GOOD_BAT = 85
+# «باتریش فابریکه؟»، «تعویض شده؟»، «قطعه‌ای عوض شده؟»: جوابش در دفترچه‌ی سلامت همان کالاست (به گفته‌ی صاحب پیج، نه سؤال از همکار)
+_CHANGED = re.compile(rf"(?:باتری|قطعه|قطعات|چیزی)\S* .*(?:تعویض|عوض|تعمیر)\S* ?(?:ی )?(?:شده|نشده|شدس|نشدس|شدست|کردید|کردین|ن?خورده|(?:هست|نیست)){E}|"
+                      rf"(?:باتری)\S* .*{S}(?:فابریک\S*|اصل|اصلی|اصلیه|اصله|اورجینال\S*|شرکتی|شرکتیه|تعویضی\S*){E}|"
+                      rf"{S}(?:باز|تعمیر) (?:شده|نشده|شدس|نشدس|شدست){E}|"
+                      r"^(?:تعویض|عوض) (?:شده|نشده|شدس|نشدس|شدست)$|^فابریک(?:ه|ن|س|ست)?$")
+# «باتریش ۷۷ درصده، بد نیست؟»: نگرانی از درصد، نه پرسیدن خود درصد
+_BAT_WORRY = re.compile(rf"(?:باتری|هلث)\S* .*(?:بد (?:نیست|نباشه)|کم نیست|پایین نیست|{S}(?:کمه|پایینه|ضعیفه)|خیلی (?:کم|پایین)|مشکلی? (?:نداره|نیست|نمیشه)|زود (?:خالی|تموم)|خراب نیست)")
 _AWAY = re.compile(rf"{S}(?:فرق\S*|تفاوت\S*|مقایسه\S*|بهتر\S*|بهترین|پیشنهاد\S*|کدوم\S*|کدام\S*|بودجه\S*|لیست|تخفیف|عوض|تعویض|معاوضه|گوشیم|گوشیمو|موبایلم)")
 _VERSUS = re.compile(rf"{S}(?:فرقشون|فرق ?(?:این|اینا|اینها|دوتاش|دو تاش)\S*|تفاوتشون|مقایسه\S*|کدومش|کدومشون|کدوم(?: \S+)? بهتره?)\S*")
 _WHICH = re.compile(rf"{S}(?:کدوم|کدومش|کدومشون|کدومو|کدوما|کدام|کدو){E}")
@@ -116,7 +123,8 @@ def items_of(state, key="items"):
 
 def one(raw):
     """«خط و خش» یک چیز است، نه دو سؤال."""
-    return re.sub(r"خط\s*و\s*خش", "خش", raw or "")
+    raw = re.sub(r"خط\s*و\s*خش", "خش", raw or "")
+    return re.sub(r"[،؛؟?!.\n]+", " ", raw) if _BAT_WORRY.search(brain.norm(raw)) else raw      # «باتریش ۷۷ درصده، بد نیست؟»
 
 
 def ask_of(text):
@@ -217,6 +225,60 @@ def _high_battery(text, state, q):
             return None
     show(state, xs); state["ask"] = "battery"
     return {"text": head + "\n" + "\n".join(map(row, xs)), "html": False, "items": xs}
+
+
+def _book(x, word):
+    """مقدار یک سطر دفترچه‌ی سلامت («باتری»، «باز شدن»)؛ "" اگر نیست."""
+    return next((v for k, v in (x.get("health") or {}).items() if k.startswith(word)), "")
+
+
+def _changed(text, t, state, q):
+    """فابریک بودن باتری، تعویض قطعه و باز شدن، فقط از دفترچه‌ی سلامت هر کالا؛ جایی که دفترچه نیست چیزی ادعا نمی‌شود."""
+    rule = "هر قطعه‌ای عوض شده باشه، تو توضیحات و دفترچه‌ی سلامت همون گوشی می‌نویسیم 🙏"
+    pool = [x for x in items_of(state, "list") if x["model"]] if state else []
+    got, clear = _pick(t, {k: v for k, v in q.items() if k != "battery"}, pool) if pool else ([], False)
+    xs = [x for x in (got if clear and got else items_of(state) if state else []) if x["model"]]
+    if q.get("model") and not any(x["model"] == q["model"] for x in xs):
+        xs = catalog.search({"model": q["model"], "phone": True})
+        if xs:
+            show(state, xs)
+    if not xs:
+        return {"text": rule + "\nمدلش رو بگید تا همون رو براتون نگاه کنم.", "html": False, "items": []}
+    bat = not re.search(r"قطعه|قطعات|چیزی|باز |تعمیر", t)          # «تعویض شده؟» تنها یعنی باتری
+
+    def told(x):
+        if not x["used"]:
+            return "نو و پلمبه ✅"
+        if not x.get("health"):
+            return "دفترچه‌ی سلامتش هنوز تو سایت ثبت نشده"
+        if bat:
+            v = _book(x, "باتری")
+            return "باتریش اصلی و سالمه ✅" if v == "اصلی و سالم" else f"باتری: {v}" if v else "وضعیت باتریش تو دفترچه ثبت نشده"
+        rep = [f"{k} {v}" for k, v in x["health"].items() if re.search("تعویض|تعمیر", v) and not k.startswith("باز شدن")]
+        return "؛ ".join(rep) if rep else "قطعه‌ی تعویضی تو دفترچه‌ش ثبت نشده" + (f"، {o}" if (o := _book(x, "باز شدن")) else "") + " ✅"
+    state.update(last="item", ts=time.time())
+    body = f"{'🔋' if bat else '🔍'} {_sep(xs[0])} {told(xs[0])}" if len(xs) == 1 else \
+        "\n".join(f"• {_sep(x)} {told(x)}" for x in xs[:MAX_SHOW])
+    return {"text": f"{body}\n\n{rule}", "html": False, "items": xs}
+
+
+def _worry(t, state, q):
+    """نگرانی از درصد باتری، با لحن خود صاحب پیج: راحت، راستگو، با راه‌حل. «فابریک» فقط وقتی دفترچه‌ی همان گوشی بگوید «اصلی»."""
+    xs = [x for x in items_of(state) if x["model"]] if state else []
+    hit = [x for x in (items_of(state, "list") if state else []) if q.get("battery") and catalog._battery(x) == q["battery"]]
+    xs = hit[:1] if hit else xs if len(xs) == 1 and not q.get("battery") else []
+    b = q.get("battery") or (catalog._battery(xs[0]) if xs else None)
+    if not b or not 50 <= b <= 100:
+        return None
+    if xs:
+        state.update(items=[str(xs[0]["id"])], last="item", ts=time.time())
+    if b >= GOOD_BAT:
+        return {"text": f"{catalog.fa(b)}٪ برای گوشی کارکرده خوبه 🙂 خیالتون راحت.", "html": False, "items": xs}
+    state["offer"] = "battery"
+    why = "باتریش فابریکه و این درصد برای گوشی کارکرده طبیعیه." if xs and _book(xs[0], "باتری").startswith("اصلی") else \
+        "این درصد برای گوشی کارکرده طبیعیه."
+    return {"text": f"نگران نباشید، برای کار سبک جواب می‌ده. {why} اگه نیاز بود، راحت براتون عوضش می‌کنیم؛ فقط هزینه‌ی باتری جداست 🙏 "
+                    "اگه باتری بالاتر می‌خواید بگید تا نشونتون بدم.", "html": False, "items": xs}
 
 
 def _reply(ask, xs, state, text):
@@ -347,6 +409,14 @@ def answer(text, state, cfg=None, intent_id="", install=False):
         install = True
     if offer == "pick" and n <= 4 and not ask_of(text) and _pick(t, q, pool)[1]:      # «کدومش رو براتون حساب کنم؟» ← «دومی»
         install = True
+    if state is not None and catalog.items and n <= 12 and not dialog.is_trade(text) and not q.get("acc") \
+            and not re.search(rf"{S}(?:گوشیم|گوشیمو|موبایلم|باتریم|باتریمو|دارم){E}", t):
+        if offer == "battery" and (brain._YES.match(t) or re.search(rf"{S}(?:نشون|معرفی)\S*", t)) and (r := _high_battery(text, state, {})):
+            return r
+        if _CHANGED.search(t):
+            return _changed(text, t, state, q)
+        if _BAT_WORRY.search(t) and (r := _worry(t, state, q)):
+            return r
     if state is not None and catalog.items and n <= 8 and not dialog.is_trade(text) and not q.get("battery") and not q.get("acc") \
             and not re.search(rf"{S}(?:گوشیم|گوشیمو|موبایلم|چجوری|چطور\S*|کدوم\S*){E}", t) and _HIGH_BAT.search(t):
         r = _high_battery(text, state, q)

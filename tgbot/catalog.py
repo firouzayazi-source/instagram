@@ -41,6 +41,35 @@ def _model_key(m):
     return m or None
 
 
+def health_book(page):
+    """«دفترچه‌ی سلامت» صفحه‌ی کالا ← {"باتری": "اصلی و سالم", "باز شدن و تعمیر": "باز نشده", …}؛ None اگر ثبت نشده."""
+    m = re.search(r'<section class="stl-hc".*?</section>', page or "", re.S)
+    if not m:
+        return None
+    clean = lambda v: re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", v))).strip()
+    rows = {clean(k): clean(v) for k, v in re.findall(r"<li[^>]*>\s*<span>(.*?)</span>\s*<b>(.*?)</b>", m.group(0), re.S)}
+    return rows or None
+
+
+async def add_health(new, client, every=3600):
+    """دفترچه‌ی گوشی‌های کارکرده‌ی موجود، از صفحه‌ی خودشان (فهرست سایت آن را ندارد). صفحه‌ای که باز نشد، دفترچه‌ی قبلی‌اش می‌ماند."""
+    old = {str(x["id"]): x for x in items}
+    for x in new:
+        if not (x["stock"] and x["used"] and x["model"] and x["link"].startswith(SITE + "/")):
+            continue
+        o = old.get(str(x["id"])) or {}
+        x["health"], x["health_ts"] = o.get("health"), o.get("health_ts") or 0
+        if time.time() - x["health_ts"] < every:
+            continue
+        try:
+            r = await client.get(x["link"], follow_redirects=True)
+            r.raise_for_status()
+            x["health"], x["health_ts"] = health_book(r.text), time.time()
+        except Exception:  # noqa: BLE001 — یک صفحه نباید جلوی تازه شدن قیمت‌ها را بگیرد
+            continue
+    return new
+
+
 def normalize(p):
     pr = p.get("prices") or {}
     try:

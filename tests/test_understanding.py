@@ -185,3 +185,34 @@ def test_hesitant_goodbye_and_number_words():
     assert "13" in brain.num_words("سیزده دارید")
     for t in ("ساعت یازده دارید", "یازده دارم"):
         assert "11" not in brain.num_words(t), t
+
+
+def test_health_book_comes_from_the_product_page_and_survives_a_failed_page():
+    import asyncio
+    li = '<li class="is-ok"><span>%s</span><b><svg viewBox="0"><path d="M5"/></svg>%s</b></li>'
+    page = '<section class="stl-hc" aria-label="x"><ul>' + li % ("باتری", "تعویض شده — بدون پیغام") + li % ("تاچ", "سالم") + "</ul></section>" + li % ("بیرون", "نه")
+    assert catalog.health_book(page) == {"باتری": "تعویض شده — بدون پیغام", "تاچ": "سالم"}
+    assert catalog.health_book("<p>دفترچه ندارد</p>") is None and catalog.health_book("") is None
+
+    def phone(i, link=catalog.SITE + "/product/x"):
+        return {"id": i, "name": "آیفون 13", "price": 1, "stock": True, "used": True, "model": "13", "link": link, "attrs": {}}
+    calls = []
+
+    class Client:
+        ok = True
+
+        async def get(self, url, **k):
+            calls.append(url)
+            if not self.ok:
+                raise OSError("down")
+            return type("R", (), {"text": page, "raise_for_status": lambda s: None})()
+    old, c = catalog.items, Client()
+    try:
+        first = asyncio.run(catalog.add_health([phone(1), phone(2, "https://other.example/x")], c))
+        assert first[0]["health"]["باتری"].startswith("تعویض") and len(calls) == 1      # فقط صفحه‌ی خود سایت
+        catalog.items = first
+        assert asyncio.run(catalog.add_health([phone(1)], c))[0]["health"] and len(calls) == 1      # تا یک ساعت دوباره نمی‌خواند
+        c.ok = False
+        assert asyncio.run(catalog.add_health([phone(1)], c, every=0))[0]["health"]["تاچ"] == "سالم"
+    finally:
+        catalog.items = old

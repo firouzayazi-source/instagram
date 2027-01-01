@@ -8000,6 +8000,7 @@ async def _catalog_loop(bot):
         try:
             async with _site_client() as cl:
                 new=await catalog.fetch(cl)
+                if new: await catalog.add_health(new,cl)
             if new:
                 catalog.set_items(new,CATALOG_FILE)
                 if fails: logger.info(f"catalog: دوباره وصل شد — {len(new)} کالا")
