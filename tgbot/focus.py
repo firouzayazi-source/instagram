@@ -61,7 +61,7 @@ _SAME = re.compile(rf"{S}(?:چی|چطور|چطوره|چیه|پس|هم){E}")
 # ادامه‌ی موضوعی که کالا نیست: بعد از «ارسال دارید؟»، «هزینش چقدره؟» یعنی هزینه‌ی ارسال
 _TOPIC = {
     "i_install": r"چند ?ماه\S*|پیش(?! ?(?:شما|تون))\S*|ضامن\S*|چک|چکش|سود\S*|مدارک\S*|سفته|درصد|هر ماه|ماهی|قسطش\S*|شرایطش\S*|سند|کارمند\S*",
-    "i_shipping": r"هزین\S*|کرایه\S*|طول|چند روز\S*|چند روزه|کی میرسه|چقدر\S*|چقد\S*|پولش|رایگان\S*|بیمه\S*|امن\S*|چطوری|چجوری|با چی",
+    "i_shipping": rf"(?:{concepts.CITY}|تهران|قم)\S*|شهرستان\S*|هزین\S*|کرایه\S*|طول|چند روز\S*|چند روزه|کی میرسه|چقدر\S*|چقد\S*|پولش|رایگان\S*|بیمه\S*|امن\S*|چطوری|چجوری|با چی",
     "i_warranty": r"چند (?:روز|ماه|وقت)\S*|شامل\S*|تا کی|شرایطش\S*|کجا\S*|چجوری|چطوری", "i_return": r"چند (?:روز|وقت)\S*|تا کی|شرایطش\S*|چجوری|چطوری|پولم\S*|پول",
     "i_registry": r"هزین\S*|چقدر\S*|چقد\S*|چند|چنده|به نام\S*|انجام\S*|خودتون", "i_address": r"پارکینگ\S*|طبقه\S*|پاساژ\S*|چطوری|چجوری|دور\S*|نزدیک\S*|دقیق\S*|نقشه\S*|لوکیشن\S*",
     "i_hours": r"جمعه\S*|پنجشنبه\S*|فردا|ظهر\S*|عصر\S*|شب\S*|صبح\S*|تعطیل\S*|تا کی", "i_payment": r"شماره|شمارش|کارت|شبا|قسط\S*|چک",
@@ -307,6 +307,19 @@ def _specs(xs, text):
     return "\n\n".join(out)
 
 
+def with_install(ps):
+    """«۱۳ داری؟ قسطی هم می‌دی؟» ← (بخش‌ها، جمله‌ی اول با لحن صاحب پیج، گوشی‌هایی که باید یکی‌شان را انتخاب کند).
+    چند گوشی از آن مدل: حساب قسط بعد از انتخاب مشتری؛ یکی: همان‌جا حساب می‌شود."""
+    x = next((v for k, _, v in ps if k == "inst"), None)
+    if not x or len(ps) != 2 or not any(k == "item" and v.get("id") in ("i_price", "i_stock", "i_products") for k, _, v in ps):
+        return ps, "", []
+    xs = catalog.search({"model": x["model"], "phone": True})
+    yes = "بله داریم 🙂 قسطی هم می‌دیم، با چک یا طلا."
+    if len(xs) < 2:
+        return ps, yes, []
+    return [p for p in ps if p[0] != "inst"], yes + " کدومش رو براتون حساب کنم؟", xs
+
+
 def answer(text, state, cfg=None, intent_id="", install=False):
     """جواب پیامی که به گوشی‌های همین گفتگو برمی‌گردد: {"text", "html", "items", "buy"} یا None اگر حرف تازه‌ای است.
     state به‌روز می‌شود. install: موتور فهم گفته منظور اقساط است («پولشو یکجا ندارم»)."""
@@ -329,7 +342,10 @@ def answer(text, state, cfg=None, intent_id="", install=False):
             if again:                        # حرف از این به بعد همان پیشنهاد است؛ «آره» یعنی حساب اقساطش
                 state.update(items=[str(pick["id"])], offer="install")
             return {"text": body, "html": False, "kind": "compare", "items": some}
-    if state and state.pop("offer", "") == "install" and brain._YES.match(t):
+    offer = state.pop("offer", "") if state else ""
+    if offer == "install" and brain._YES.match(t):
+        install = True
+    if offer == "pick" and n <= 4 and not ask_of(text) and _pick(t, q, pool)[1]:      # «کدومش رو براتون حساب کنم؟» ← «دومی»
         install = True
     if state is not None and catalog.items and n <= 8 and not dialog.is_trade(text) and not q.get("battery") and not q.get("acc") \
             and not re.search(rf"{S}(?:گوشیم|گوشیمو|موبایلم|چجوری|چطور\S*|کدوم\S*){E}", t) and _HIGH_BAT.search(t):

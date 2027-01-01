@@ -278,7 +278,7 @@ def _hours_text(text: str = "") -> str:
 def _render(item: dict, text: str, product: str, name: str):
     """(متن، کار) یک نیت؛ کار: reply | handoff."""
     values = {"name": name, "product": product, "shop": SHOP_NAME, "status": "", "hours": ""}
-    answer = _plain(brain.fill(brain.pick_variant(item.get("answer", ""), product=product), **values))
+    answer = _plain(brain.fill(dialog.tailor(brain.pick_variant(item.get("answer", ""), product=product), text), **values))
     action = item.get("action") or ""
     if action == "prices" or item.get("id") in ("i_stock", "i_accessory"):
         cat = _catalog_reply(text, "" if item.get("id") == "i_accessory" else product) if _catalog_ready() else None
@@ -314,7 +314,7 @@ def _render(item: dict, text: str, product: str, name: str):
     return answer, "reply"
 
 
-def _many(text: str, its: list, product: str, by_id: dict, name: str) -> tuple[str, str] | None:
+def _many(text: str, its: list, product: str, by_id: dict, name: str, focus: dict | None = None) -> tuple[str, str] | None:
     """پیام چندسؤالی: هر بخش جواب خودش را می‌گیرد (قیمت، قسط، باتری، گارانتی…)."""
     from . import facts
     ps = dialog.parts(text, its, product) if _catalog_ready() else []
@@ -322,7 +322,13 @@ def _many(text: str, its: list, product: str, by_id: dict, name: str) -> tuple[s
         return None
     own = next(iter(specs.find_models(text)), None)
     prod = specs.name_of(own) if own else product
-    out, act = [], "reply"
+    intro, pick = "", []
+    if facts.installment_cfg():
+        full = ps
+        ps, intro, pick = conv_focus.with_install(ps)
+        if pick and focus is None:          # بی حافظه‌ی گفتگو نمی‌شود انتخاب بعدی را فهمید
+            ps, intro, pick = full, "", []
+    out, act = [intro] if intro else [], "reply"
     for kind, clause, val in ps:
         if kind == "fact":
             body = val
@@ -334,6 +340,9 @@ def _many(text: str, its: list, product: str, by_id: dict, name: str) -> tuple[s
             act = "handoff" if k == "handoff" else act
         if body and body not in out:
             out.append(body)
+    if pick and len(out) >= 2:
+        conv_focus.show(focus, pick)
+        focus["offer"] = "pick"             # «دومی» یعنی اقساط همان
     return (act, "\n\n".join(out)) if len(out) >= 2 else None
 
 
@@ -439,7 +448,7 @@ def _decide(text: str, username: str | None = None, product_hint: str = "", budg
         r = _focus_reply(text, focus, a, its, lead, name)
         if r:
             return r
-    many = _many(raw, its, a["product"], by_id, name) if mood != "issue" and not own else None
+    many = _many(raw, its, a["product"], by_id, name, focus) if mood != "issue" and not own else None
     if many:
         return many[0], _join(lead, many[1]), "price", 1.0, ("پیام چندسؤالی: " + text[:120]) if many[0] == "handoff" else ""
     if mood != "issue" and _catalog_ready() and not own:

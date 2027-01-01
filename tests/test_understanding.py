@@ -130,7 +130,8 @@ def test_default_answers_match_the_owners_facts():
                          capture_output=True, text=True, timeout=60).stdout
     a = json.loads(out.strip().splitlines()[-1])
     assert "دیجی‌پی" in a["i_payment"] and "دیجی‌پی" in a["i_snapppay"] and not any("اسنپ" in x for x in a.values())
-    assert a["i_return"].startswith("گوشی‌های کارکرده ۷ روز")
+    assert "کارکرده‌ها ۷ روز مهلت تست" in a["i_return"] and "گارانتی شرکتی" in a["i_return"]
+    assert not [i for i, x in a.items() if "عزیز" in x]          # ممنوع صاحب پیج (docs/voice)
     assert "فیروز ایازی" in a["i_owner"] and "سید" not in a["i_owner"]
 
 
